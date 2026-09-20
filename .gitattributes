@@ -1,0 +1,16 @@
+# Keep line endings LF in the working tree on every platform.
+# Prettier is configured with endOfLine: "lf", so without this a Windows clone
+# would check out CRLF and `pnpm format:check` would fail on a clean checkout.
+* text=auto eol=lf
+
+# Binary files git must never touch.
+*.png binary
+*.jpg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ico binary
+
+# Generated: keep out of diffs and out of language statistics.
+pnpm-lock.yaml linguist-generated=true -diff
