@@ -1,0 +1,123 @@
+import js from '@eslint/js';
+import prettier from 'eslint-config-prettier';
+import globals from 'globals';
+import tseslint from 'typescript-eslint';
+
+/** Node built-ins that `@tandem/crdt` must never reach for: it runs in the browser too. */
+const NODE_BUILTINS = [
+  'assert',
+  'buffer',
+  'child_process',
+  'crypto',
+  'fs',
+  'http',
+  'https',
+  'net',
+  'os',
+  'path',
+  'process',
+  'stream',
+  'url',
+  'util',
+  'worker_threads',
+  'zlib',
+];
+
+export default tseslint.config(
+  {
+    ignores: ['**/dist/**', '**/coverage/**', '**/node_modules/**', '**/playwright-report/**'],
+  },
+
+  js.configs.recommended,
+
+  // Typed linting for everything under src/. The project used here is
+  // tsconfig.eslint.json, which — unlike the build configs — also covers tests.
+  {
+    files: ['**/src/**/*.ts', '**/src/**/*.tsx'],
+    extends: [tseslint.configs.recommendedTypeChecked, tseslint.configs.stylisticTypeChecked],
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.eslint.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      '@typescript-eslint/consistent-type-imports': [
+        'error',
+        { prefer: 'type-imports', fixStyle: 'inline-type-imports' },
+      ],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+      // A dropped promise on the write path silently loses a user's edit.
+      '@typescript-eslint/no-floating-promises': 'error',
+    },
+  },
+
+  // The CRDT package is the one piece of code that has to run unchanged in both
+  // the browser and Node. Nothing platform-specific may leak into it, and it must
+  // stay dependency-free — both are load-bearing for the benchmarks in Phase 6.
+  {
+    files: ['packages/crdt/src/**/*.ts'],
+    ignores: ['packages/crdt/src/**/*.test.ts'],
+    languageOptions: {
+      globals: {}, // neither Node nor browser globals are in scope
+    },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['node:*'],
+              message: '@tandem/crdt must run in the browser: no Node built-ins.',
+            },
+            {
+              group: ['*'],
+              // Only relative imports are allowed; the package has zero dependencies.
+              message: '@tandem/crdt has zero dependencies: only relative imports are allowed.',
+              allowTypeImports: false,
+            },
+          ],
+          paths: NODE_BUILTINS.map((name) => ({
+            name,
+            message: '@tandem/crdt must run in the browser: no Node built-ins.',
+          })),
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        { name: 'process', message: 'No Node globals in @tandem/crdt.' },
+        { name: 'Buffer', message: 'No Node globals in @tandem/crdt.' },
+        { name: 'window', message: 'No DOM globals in @tandem/crdt.' },
+        { name: 'document', message: 'No DOM globals in @tandem/crdt.' },
+      ],
+    },
+  },
+
+  {
+    files: ['apps/server/src/**/*.ts', 'bench/src/**/*.ts', 'scripts/**/*.mjs'],
+    languageOptions: { globals: globals.node },
+  },
+
+  {
+    files: ['apps/web/src/**/*.ts', 'apps/web/src/**/*.tsx'],
+    languageOptions: { globals: globals.browser },
+  },
+
+  {
+    files: ['**/*.test.ts', '**/*.test.tsx'],
+    languageOptions: { globals: globals.node },
+  },
+
+  // Config files and plain scripts: no type information available, so keep the
+  // untyped rule set rather than pretending otherwise.
+  {
+    files: ['*.js', '*.mjs', 'scripts/**/*.mjs', '*.config.ts', 'apps/web/vite.config.ts'],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: { globals: globals.node },
+  },
+
+  prettier,
+);
