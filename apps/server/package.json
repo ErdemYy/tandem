@@ -13,10 +13,12 @@
   "dependencies": {
     "@tandem/crdt": "workspace:*",
     "@tandem/protocol": "workspace:*",
-    "fastify": "^5.12.5"
+    "fastify": "^5.12.5",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.2",
+    "@types/ws": "^8.18.1",
     "tsx": "^4.23.13"
   }
 }
