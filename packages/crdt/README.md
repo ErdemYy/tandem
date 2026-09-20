@@ -106,6 +106,7 @@ What the tests cover:
 | `doc.idempotence.test.ts`  | Re-applying anything is a no-op                                |
 | `doc.encoding.test.ts`     | Snapshots round-trip, including malformed UTF-16               |
 | `doc.interleaving.test.ts` | Pins what RGA actually does under concurrent typing            |
+| `doc.differential.test.ts` | The harness Phase 6's v1/v2 are checked against v0 with        |
 | `utf8.test.ts`             | Matches the platform `TextEncoder`                             |
 
 Properties run 1,000 times by default. The long profile is opt-in:

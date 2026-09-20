@@ -47,8 +47,20 @@ export const textWithAstralChars = fc.string({
   maxLength: 12,
 });
 
+/**
+ * The minimum a thing must do to be driven by `applyCommand`.
+ *
+ * Structural rather than `Doc` so the differential harness can drive v1 and v2 — and a
+ * deliberately broken implementation — through the same scripts.
+ */
+export interface EditableDoc {
+  readonly length: number;
+  insert(index: number, text: string): Update;
+  delete(index: number, length: number): Update;
+}
+
 /** Folds a command into a valid edit for `doc`'s current length, then applies it. */
-export function applyCommand(doc: Doc, command: EditCommand): Update {
+export function applyCommand(doc: EditableDoc, command: EditCommand): Update {
   const length = doc.length;
 
   if (command.kind === 'insert') {
