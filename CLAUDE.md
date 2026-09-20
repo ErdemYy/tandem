@@ -10,7 +10,7 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
 - `pnpm install` install deps
 - `pnpm dev` run server + web in watch mode
 - `pnpm test` unit + property tests (vitest)
-- `pnpm test:e2e` Playwright end-to-end tests (placeholder until Phase 2)
+- `pnpm test:e2e` Playwright end-to-end tests (needs `pnpm exec playwright install chromium` once)
 - `pnpm lint` / `pnpm typecheck` / `pnpm format` / `pnpm format:check`
 - `pnpm build` build every package
 - `pnpm bench` CRDT benchmarks (`bench/`)

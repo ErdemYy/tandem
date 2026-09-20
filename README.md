@@ -4,8 +4,9 @@ A real-time collaborative text editor built on a sequence CRDT written from scra
 no Yjs, no Automerge in the core. Multiple people edit the same document at the same
 time, keep working offline, and every replica converges on the same text.
 
-> **Status: Phase 1 of 7.** The CRDT core is implemented and verified. There is no
-> editor or server yet. The full roadmap is in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
+> **Status: Phase 2 of 7.** Two browsers can now edit the same document live. There
+> are no accounts and nothing is persisted yet — a restart loses every document. The
+> full roadmap is in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
 
 ## Why this exists
 
@@ -71,8 +72,8 @@ browser and on the server. ESLint enforces this, and the rules are covered by CI
 | ----- | ----------------------------------------------------- | ------- |
 | 0     | Repository skeleton, CI, dev environment              | ✅ done |
 | 1     | CRDT core (v0) plus test and simulator infrastructure | ✅ done |
-| 2     | Protocol, minimal server, editor, first live sync     | next    |
-| 3     | Auth, documents, authorization, Postgres persistence  |         |
+| 2     | Protocol, minimal server, editor, first live sync     | ✅ done |
+| 3     | Auth, documents, authorization, Postgres persistence  | next    |
 | 4     | Offline, presence, version history, undo              |         |
 | 5     | Horizontal scaling, observability, deployment         |         |
 | 6     | Performance (v1/v2), benchmarks, load testing         |         |

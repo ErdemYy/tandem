@@ -14,7 +14,7 @@
     "build": "pnpm --recursive run build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:e2e": "playwright test",
     "lint": "eslint .",
     "typecheck": "tsc --build && tsc --noEmit --project apps/web/tsconfig.json && tsc --noEmit --project tsconfig.check.json",
     "format": "prettier --write .",
@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.63.0",
     "@types/node": "^26.6.2",
     "@vitest/coverage-v8": "^5.0.1",
     "eslint": "^10.11.0",
