@@ -4,8 +4,8 @@ A real-time collaborative text editor built on a sequence CRDT written from scra
 no Yjs, no Automerge in the core. Multiple people edit the same document at the same
 time, keep working offline, and every replica converges on the same text.
 
-> **Status: Phase 0 of 7.** The repository skeleton, toolchain and CI are in place.
-> There is no editor yet. The full roadmap is in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
+> **Status: Phase 1 of 7.** The CRDT core is implemented and verified. There is no
+> editor or server yet. The full roadmap is in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
 
 ## Why this exists
 
@@ -13,6 +13,10 @@ Conflict-free replicated data types are easy to describe and hard to get right. 
 project builds one properly: an RGA-based sequence CRDT verified with property-based
 tests and a deterministic, seeded network simulator, then measured honestly against Yjs
 on real editing traces.
+
+Where that stands today: 100,000 runs per property, 20,500 simulator seeds with 20%
+message loss, reordering, duplication and replicas dropping offline — no divergence.
+See [`packages/crdt`](packages/crdt) and [`packages/sim`](packages/sim).
 
 ## Quick start
 
@@ -66,8 +70,8 @@ browser and on the server. ESLint enforces this, and the rules are covered by CI
 | Phase | Subject                                               | Status  |
 | ----- | ----------------------------------------------------- | ------- |
 | 0     | Repository skeleton, CI, dev environment              | ✅ done |
-| 1     | CRDT core (v0) plus test and simulator infrastructure | next    |
-| 2     | Protocol, minimal server, editor, first live sync     |         |
+| 1     | CRDT core (v0) plus test and simulator infrastructure | ✅ done |
+| 2     | Protocol, minimal server, editor, first live sync     | next    |
 | 3     | Auth, documents, authorization, Postgres persistence  |         |
 | 4     | Offline, presence, version history, undo              |         |
 | 5     | Horizontal scaling, observability, deployment         |         |

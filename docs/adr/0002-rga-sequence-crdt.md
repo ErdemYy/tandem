@@ -50,12 +50,12 @@ network simulator, a differential oracle — starting from the algorithm whose i
 actually be stated and tested is worth more than starting from the one with the nicest
 concurrent-typing behaviour.
 
-The cost is real and accepted: **RGA interleaves.** If two people type a word at the same
-position at the same moment, the letters can end up shuffled. Phase 1 includes a test that
-demonstrates this rather than hides it, and the result is recorded below. If it turns out
-to be visible in practice, Fugue is the documented post-MVP upgrade — and by then the test
-suite that proves convergence will already exist, which is exactly what makes swapping the
-algorithm safe.
+The accepted cost is that **RGA can interleave**, where YATA and Fugue give guarantees
+against it. Rather than argue about how bad that is, Phase 1 measures it; the numbers are
+in the last section, and they turned out to be narrower than expected — ordinary left-to-
+right typing does not interleave at all. If the remaining case ever shows up in practice,
+Fugue is the documented post-MVP upgrade, and by then the test suite that proves
+convergence will already exist, which is exactly what makes swapping the algorithm safe.
 
 ### Why `(lamport, client)` descending, and why it is correct
 
@@ -139,7 +139,8 @@ surrogates rather than emitting them, so the bytes written to disk are always va
   hard.
 - The full delete set on every sync is the known scaling weakness of this design. It is
   measured in Phase 6.
-- RGA interleaves under concurrent typing. See the result below.
+- RGA can interleave, but only when concurrent insertions share an origin. Ordinary
+  left-to-right typing is unaffected. Measurements below.
 
 ## Measured: interleaving behaviour
 

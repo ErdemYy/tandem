@@ -117,7 +117,9 @@ export default tseslint.config(
   // untyped rule set rather than pretending otherwise.
   {
     files: ['*.js', '*.mjs', 'scripts/**/*.mjs', '*.config.ts', 'apps/web/vite.config.ts'],
-    extends: [tseslint.configs.disableTypeChecked],
+    // `base` supplies the TypeScript parser without any rules; `disableTypeChecked`
+    // switches off the rules that need type information, which is not available here.
+    extends: [tseslint.configs.base, tseslint.configs.disableTypeChecked],
     languageOptions: { globals: globals.node },
   },
 
