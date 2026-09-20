@@ -8,10 +8,10 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],
       include: ['packages/crdt/src/**/*.ts'],
-      exclude: ['**/*.test.ts'],
-      // The plan's Phase 1 gate. Kept at 0 until there is real CRDT code to cover;
-      // raising it is part of the Phase 1 Definition of Done.
-      thresholds: { lines: 0, functions: 0, branches: 0, statements: 0 },
+      exclude: ['**/*.test.ts', '**/*.testkit.ts'],
+      // The Phase 1 gate from PROJECT_PLAN.md. The CRDT is the one package where a
+      // gap in coverage is a gap in the convergence argument.
+      thresholds: { lines: 90, functions: 90, branches: 85, statements: 90 },
     },
   },
 });

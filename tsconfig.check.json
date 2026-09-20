@@ -1,5 +1,5 @@
 {
-  "//": "Type information for ESLint only. Unlike the per-package build configs it also covers test files, so typed lint rules apply to tests too.",
+  "//": "Covers everything, including test files and the web client, which the per-package build configs deliberately exclude. Used by `pnpm typecheck` and as the project for typed ESLint rules, so tests are held to the same standard as source.",
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "composite": false,

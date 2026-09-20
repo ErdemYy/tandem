@@ -31,13 +31,13 @@ export default tseslint.config(
   js.configs.recommended,
 
   // Typed linting for everything under src/. The project used here is
-  // tsconfig.eslint.json, which — unlike the build configs — also covers tests.
+  // tsconfig.check.json, which — unlike the build configs — also covers tests.
   {
     files: ['**/src/**/*.ts', '**/src/**/*.tsx'],
     extends: [tseslint.configs.recommendedTypeChecked, tseslint.configs.stylisticTypeChecked],
     languageOptions: {
       parserOptions: {
-        project: ['./tsconfig.eslint.json'],
+        project: ['./tsconfig.check.json'],
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -60,7 +60,7 @@ export default tseslint.config(
   // stay dependency-free — both are load-bearing for the benchmarks in Phase 6.
   {
     files: ['packages/crdt/src/**/*.ts'],
-    ignores: ['packages/crdt/src/**/*.test.ts'],
+    ignores: ['packages/crdt/src/**/*.test.ts', 'packages/crdt/src/**/*.testkit.ts'],
     languageOptions: {
       globals: {}, // neither Node nor browser globals are in scope
     },
@@ -74,8 +74,10 @@ export default tseslint.config(
               message: '@tandem/crdt must run in the browser: no Node built-ins.',
             },
             {
-              group: ['*'],
-              // Only relative imports are allowed; the package has zero dependencies.
+              // Anything that does not start with a dot is a package, and this package
+              // has none. A glob would also catch '../types.js'; a regex draws the line
+              // exactly where it belongs.
+              regex: '^[^.]',
               message: '@tandem/crdt has zero dependencies: only relative imports are allowed.',
               allowTypeImports: false,
             },
@@ -107,7 +109,7 @@ export default tseslint.config(
   },
 
   {
-    files: ['**/*.test.ts', '**/*.test.tsx'],
+    files: ['**/*.test.ts', '**/*.test.tsx', '**/*.testkit.ts'],
     languageOptions: { globals: globals.node },
   },
 
