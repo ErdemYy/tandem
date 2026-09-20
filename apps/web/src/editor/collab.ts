@@ -1,0 +1,70 @@
+import type { Doc, Patch, Update } from '@tandem/crdt';
+import { Annotation, EditorState, Transaction, type Extension } from '@codemirror/state';
+import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
+
+import { applyChangeSet, patchesToChanges } from './changes.js';
+
+/**
+ * The CodeMirror extension that keeps the editor and the CRDT in step.
+ *
+ * Two directions, and the loop between them is the thing to get right:
+ *
+ *   editor → CRDT   an update listener converts the transaction's changes into
+ *                   operations and hands them to `onLocalUpdate`.
+ *   CRDT → editor   `applyRemotePatches` dispatches a transaction built from the
+ *                   patches `applyUpdate` returned.
+ *
+ * Without a marker on the second kind, the update listener would see it, convert it
+ * back into operations, and send the remote edit out again as if it were local. That is
+ * the echo loop, and this annotation is what stops it.
+ */
+const remoteAnnotation = Annotation.define<boolean>();
+
+/** True when this transaction came from a remote replica rather than from the user. */
+export function isRemote(update: ViewUpdate): boolean {
+  return update.transactions.some((tr) => tr.annotation(remoteAnnotation) === true);
+}
+
+export interface CollabOptions {
+  readonly doc: Doc;
+  readonly onLocalUpdate: (update: Update) => void;
+}
+
+export function collab({ doc, onLocalUpdate }: CollabOptions): Extension {
+  return [
+    ViewPlugin.define(() => ({
+      update(viewUpdate: ViewUpdate) {
+        if (!viewUpdate.docChanged || isRemote(viewUpdate)) return;
+        for (const update of applyChangeSet(doc, viewUpdate.changes)) {
+          onLocalUpdate(update);
+        }
+      },
+    })),
+    // A read-only guard would go here in Phase 3, when a viewer role exists. The server
+    // rejects a viewer's updates regardless: hiding the editor client-side is a
+    // convenience, never the enforcement.
+  ];
+}
+
+/**
+ * Applies remote patches to the view in a single, marked transaction.
+ *
+ * `addToHistory: false` keeps other people's edits out of this user's undo stack —
+ * pressing ctrl+Z must undo what *you* typed, not the last thing a colleague did.
+ */
+export function applyRemotePatches(view: EditorView, patches: readonly Patch[]): void {
+  if (patches.length === 0) return;
+  view.dispatch({
+    changes: patchesToChanges(patches, view.state.doc.length),
+    annotations: [
+      remoteAnnotation.of(true),
+      // Remote edits are not the user's to undo.
+      Transaction.addToHistory.of(false),
+    ],
+  });
+}
+
+/** Builds a fresh state whose text matches the CRDT. Used when the document first loads. */
+export function stateFromDoc(doc: Doc, extensions: Extension): EditorState {
+  return EditorState.create({ doc: doc.toString(), extensions });
+}

@@ -1,16 +1,16 @@
-import { PROTOCOL_VERSION } from '@tandem/protocol';
+import { EditorPage } from './pages/EditorPage.js';
 
 /**
- * Phase 0 placeholder. The CodeMirror 6 binding and the `sync/` layer arrive in
- * Phase 2; this only proves the workspace wiring works end to end — the web app
- * really does import the shared protocol package.
+ * Phase 2 has no accounts and no document list, so the document id comes from the URL
+ * and anyone with the link edits it. Phase 3 puts real documents and membership behind
+ * this, and the routing gets a router.
  */
+function docIdFromLocation(): string {
+  const fromPath = location.pathname.replace(/^\/+|\/+$/g, '');
+  if (fromPath.length > 0) return decodeURIComponent(fromPath);
+  return 'scratch';
+}
+
 export function App(): React.ReactElement {
-  return (
-    <main>
-      <h1>Tandem</h1>
-      <p>Real-time collaborative text editor on a custom sequence CRDT.</p>
-      <p>Protocol version {PROTOCOL_VERSION} — editor arrives in Phase 2.</p>
-    </main>
-  );
+  return <EditorPage docId={docIdFromLocation()} />;
 }
