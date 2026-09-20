@@ -1,23 +1,52 @@
 /**
  * @tandem/protocol — the wire contract shared by client and server.
  *
- * Phase 2 fills this in: every WebSocket message and REST body gets a zod schema,
- * and the TypeScript types are derived from those schemas so the two can never
- * drift apart. Phase 0 only pins the limits that the message validators will
- * enforce, so they live in one place from the start.
+ * Both sides import the same schemas, so "the client sends what the server expects" is
+ * something the compiler and the validator agree on rather than something two files
+ * separately claim. See docs/adr/0004-json-wire-protocol.md.
  */
 
-/** Protocol version carried in the `join` handshake. */
-export const PROTOCOL_VERSION = 1;
+export { CLOSE_CODES, ERROR_CODES, LIMITS, type ErrorCode } from './limits.js';
 
-/** Abuse limits enforced at the WebSocket boundary (see PROJECT_PLAN.md section 11). */
-export const LIMITS = {
-  /** Maximum size of a single WebSocket frame, in bytes. */
-  maxMessageBytes: 256 * 1024,
-  /** Maximum number of operations carried by one `update` message. */
-  maxOpsPerMessage: 512,
-  /** Maximum number of UTF-16 code units in a single insert operation. */
-  maxInsertLength: 16 * 1024,
-  /** Maximum number of causally-blocked operations buffered per connection. */
-  maxPendingOps: 10_000,
-} as const;
+export {
+  PROTOCOL_VERSION,
+  ackMessageSchema,
+  awarenessStateSchema,
+  clientAwarenessMessageSchema,
+  clientMessageSchema,
+  clientUpdateMessageSchema,
+  deleteRangeSchema,
+  errorMessageSchema,
+  insertOpSchema,
+  joinMessageSchema,
+  opIdSchema,
+  opRefSchema,
+  pingMessageSchema,
+  pongMessageSchema,
+  roleSchema,
+  serverAwarenessMessageSchema,
+  serverMessageSchema,
+  serverUpdateMessageSchema,
+  syncMessageSchema,
+  updateSchema,
+  versionVectorSchema,
+  type AckMessage,
+  type AwarenessState,
+  type ClientAwarenessMessage,
+  type ClientMessage,
+  type ClientUpdateMessage,
+  type ErrorMessage,
+  type JoinMessage,
+  type Role,
+  type ServerMessage,
+  type ServerUpdateMessage,
+  type SyncMessage,
+} from './messages.js';
+
+export {
+  encodeClientMessage,
+  encodeServerMessage,
+  parseClientMessage,
+  parseServerMessage,
+  type ParseResult,
+} from './codec.js';

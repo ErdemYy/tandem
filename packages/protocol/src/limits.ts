@@ -1,0 +1,60 @@
+/**
+ * Abuse limits enforced at the WebSocket boundary.
+ *
+ * These live in their own module because both the schemas and the server's frame-size
+ * configuration need them, and because a limit that is written down in two places will
+ * eventually be two different limits.
+ *
+ * See PROJECT_PLAN.md section 11.
+ */
+export const LIMITS = {
+  /** Maximum size of a single WebSocket frame, in bytes. Enforced by the ws server too. */
+  maxMessageBytes: 256 * 1024,
+  /** Maximum number of operations carried by one `update` message. */
+  maxOpsPerMessage: 512,
+  /** Maximum number of UTF-16 code units in a single insert operation. */
+  maxInsertLength: 16 * 1024,
+  /** Maximum number of causally-blocked operations buffered per connection. */
+  maxPendingOps: 10_000,
+  /** Maximum length of a replica id. Generated as nanoid(10); the slack is deliberate. */
+  maxClientIdLength: 64,
+  /** Maximum number of replicas a version vector may mention. */
+  maxVersionVectorSize: 1024,
+  /** Maximum length of a display name in an awareness message. */
+  maxUserNameLength: 64,
+} as const;
+
+/** Error codes the server can send before closing a connection. */
+export const ERROR_CODES = {
+  /** The message did not match its schema, or was not valid JSON. */
+  badMessage: 'bad_message',
+  /** The message was structurally valid but exceeded a limit in `LIMITS`. */
+  tooLarge: 'too_large',
+  /** A message arrived before `join`, or `join` arrived twice. */
+  badHandshake: 'bad_handshake',
+  /** The protocol version in `join` is not one this server speaks. */
+  unsupportedVersion: 'unsupported_version',
+  /** The connection is not allowed to edit this document. */
+  forbidden: 'forbidden',
+  /** The client is sending faster than the server will accept. */
+  rateLimited: 'rate_limited',
+  /** Something failed on the server. The client should reconnect. */
+  internal: 'internal',
+} as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+
+/**
+ * WebSocket close codes in the application range (4000–4999).
+ *
+ * 1008 and 1009 exist for policy violations and oversized frames, but a code of our own
+ * makes it unambiguous in a log whether *we* closed the connection or the runtime did.
+ */
+export const CLOSE_CODES = {
+  badMessage: 4400,
+  forbidden: 4403,
+  tooLarge: 4413,
+  rateLimited: 4429,
+  internal: 4500,
+  shuttingDown: 4503,
+} as const;

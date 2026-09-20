@@ -121,6 +121,18 @@ export class Doc {
     return this.#pending.length;
   }
 
+  /**
+   * How many character ids are known to be deleted, including ones whose characters
+   * have not arrived yet.
+   *
+   * The server uses it two ways: as the `tandem_tombstone_ratio` metric in Phase 5, and
+   * on the write path to tell whether an incoming delete actually landed — a delete
+   * whose targets were already tombstones must not be persisted or rebroadcast.
+   */
+  get deletedCount(): number {
+    return this.#deleted.size;
+  }
+
   toString(): string {
     let text = '';
     for (const item of this.#items) {

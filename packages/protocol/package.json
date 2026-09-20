@@ -19,6 +19,7 @@
     "build": "tsc --build"
   },
   "dependencies": {
-    "@tandem/crdt": "workspace:*"
+    "@tandem/crdt": "workspace:*",
+    "zod": "^4.6.5"
   }
 }
