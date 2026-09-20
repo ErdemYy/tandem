@@ -1,0 +1,11 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  - 'bench'
+
+# pnpm blocks dependency lifecycle scripts by default. Only packages that
+# genuinely need one are allowed here, with the reason, so the list stays auditable.
+allowBuilds:
+  # esbuild's postinstall places the platform-specific native binary.
+  # Without it both vite and tsx fail to start.
+  esbuild: true

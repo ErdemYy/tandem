@@ -1,0 +1,10 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/crdt" },
+    { "path": "./packages/protocol" },
+    { "path": "./packages/sim" },
+    { "path": "./apps/server" },
+    { "path": "./bench" }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@tandem/bench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CRDT benchmarks, including the comparison against Yjs.",
+  "scripts": {
+    "bench": "node src/main.ts",
+    "build": "tsc --build"
+  },
+  "dependencies": {
+    "@tandem/crdt": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.2"
+  }
+}
