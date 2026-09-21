@@ -7,7 +7,7 @@
  * only compares an implementation against its own earlier self cannot answer that.
  */
 
-import { Doc } from '@tandem/crdt';
+import { Doc, DocV1 } from '@tandem/crdt';
 import * as Y from 'yjs';
 
 /** What every subject must do to be measured on a trace. */
@@ -46,11 +46,24 @@ export interface Subject {
   create(clientId: string): Mergeable;
 }
 
-class TandemReplica implements Mergeable {
-  readonly #doc: Doc;
+/** Shared by v0 and v1: the two present the same API, which is the point. */
+interface TandemDoc {
+  insert(index: number, text: string): unknown;
+  delete(index: number, length: number): unknown;
+  toString(): string;
+  encodeState(): Uint8Array;
+  versionVector(): Record<string, number>;
+  updateSince(since: Record<string, number>): unknown;
+  applyUpdate(update: never): unknown;
+}
 
-  constructor(clientId: string) {
-    this.#doc = new Doc(clientId);
+class TandemReplica implements Mergeable {
+  readonly #doc: TandemDoc;
+  readonly #decode: (bytes: Uint8Array, clientId: string) => TandemDoc;
+
+  constructor(doc: TandemDoc, decode: (bytes: Uint8Array, clientId: string) => TandemDoc) {
+    this.#doc = doc;
+    this.#decode = decode;
   }
 
   insert(index: number, text: string): void {
@@ -76,8 +89,8 @@ class TandemReplica implements Mergeable {
   merge(state: Uint8Array): void {
     // Decoding into a throwaway replica and taking everything it has is the only merge
     // path the public API offers, and it is what the client does on load.
-    const other = Doc.decodeState(state, 'merge-source');
-    this.#doc.applyUpdate(other.updateSince(this.#doc.versionVector()));
+    const other = this.#decode(state, 'merge-source');
+    this.#doc.applyUpdate(other.updateSince(this.#doc.versionVector()) as never);
   }
 
   // The wire protocol is JSON (ADR-0004), so the delta path is measured as the server
@@ -91,7 +104,7 @@ class TandemReplica implements Mergeable {
   }
 
   applyDelta(delta: Uint8Array): void {
-    this.#doc.applyUpdate(decodeJson(delta) as ReturnType<Doc['updateSince']>);
+    this.#doc.applyUpdate(decodeJson(delta) as never);
   }
 }
 
@@ -168,7 +181,14 @@ function hashClientId(clientId: string): number {
 
 export const TANDEM_V0: Subject = {
   name: 'Tandem v0',
-  create: (clientId) => new TandemReplica(clientId),
+  create: (clientId) =>
+    new TandemReplica(new Doc(clientId), (bytes, id) => Doc.decodeState(bytes, id)),
+};
+
+export const TANDEM_V1: Subject = {
+  name: 'Tandem v1',
+  create: (clientId) =>
+    new TandemReplica(new DocV1(clientId), (bytes, id) => DocV1.decodeState(bytes, id)),
 };
 
 export const YJS: Subject = {
@@ -176,4 +196,4 @@ export const YJS: Subject = {
   create: (clientId) => new YjsReplica(clientId),
 };
 
-export const SUBJECTS: readonly Subject[] = [TANDEM_V0, YJS];
+export const SUBJECTS: readonly Subject[] = [TANDEM_V0, TANDEM_V1, YJS];

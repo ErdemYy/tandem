@@ -11,6 +11,12 @@
  */
 
 export { Doc, STATE_FORMAT_VERSION } from './reference/doc.js';
+/**
+ * v1 stores consecutive characters as runs. Same algorithm, same results — checked
+ * against the reference by `v1/doc.v1.test.ts` — but a different representation.
+ * Exported so the benchmarks can measure it; the application still runs on `Doc`.
+ */
+export { DocV1 } from './v1/doc.js';
 export type {
   ClientId,
   DeleteRange,
