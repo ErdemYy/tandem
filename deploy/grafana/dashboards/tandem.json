@@ -1,0 +1,182 @@
+{
+  "uid": "tandem-overview",
+  "title": "Tandem — overview",
+  "tags": ["tandem"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "WebSocket connections",
+      "description": "Open connections per instance. A cluster that is load-balancing sensibly keeps these close together; one line far above the others means the balancer is not spreading long-lived connections.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "tandem_ws_connections",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Documents in memory",
+      "description": "Rooms each instance is holding. Rooms are evicted after an idle period, so this tracks concurrent activity rather than total documents.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "tandem_docs_in_memory",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Operations per second",
+      "description": "Received from clients, and written to Postgres. Persisted is lower than received because retransmissions and no-op deletes are dropped on the way in.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum(rate(tandem_ops_received_total[1m]))",
+          "legendFormat": "received",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(tandem_ops_persisted_total[1m]))",
+          "legendFormat": "persisted",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Acknowledgement latency",
+      "description": "From receiving a client's update to telling it the edit is durable. This is what a user actually waits for, and it includes the write batch window.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(tandem_ack_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(tandem_ack_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(tandem_ack_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p99",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Where the time goes",
+      "description": "p95 of integrating an update in memory, writing a batch to Postgres, and publishing to Redis. Phase 6 optimises whichever of these dominates.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(tandem_apply_update_seconds_bucket[5m])) by (le))",
+          "legendFormat": "apply update",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(tandem_pg_write_seconds_bucket[5m])) by (le))",
+          "legendFormat": "postgres write",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(tandem_redis_publish_seconds_bucket[5m])) by (le))",
+          "legendFormat": "redis publish",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Operations waiting for a dependency",
+      "description": "The causal buffer. This must return to zero. A number that stays above it is an operation stuck behind a dependency that never arrived, and nothing else in the system shows it.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [
+        {
+          "expr": "tandem_pending_ops",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Anti-entropy repairs",
+      "description": "Operations recovered from the log because Redis pub/sub did not deliver them. Non-zero is expected — pub/sub is at-most-once — but a climbing rate means the bus is unhealthy.",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 24 },
+      "targets": [
+        {
+          "expr": "sum(rate(tandem_antientropy_repairs_total[5m]))",
+          "legendFormat": "repairs/s",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Tombstone ratio",
+      "description": "Deleted characters as a share of all characters ever typed. Tombstones are never collected in the MVP (ADR-0002); this is the size of that decision.",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 24 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "max": 1, "min": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "avg(tandem_tombstone_ratio)",
+          "legendFormat": "tombstones",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Cluster bus",
+      "description": "Whether each instance can reach Redis. While this is zero the instance depends entirely on anti-entropy to stay in step.",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 24 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "disconnected", "color": "red", "index": 0 },
+                "1": { "text": "connected", "color": "green", "index": 1 }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "tandem_bus_connected",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

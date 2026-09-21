@@ -1,0 +1,177 @@
+# The full stack: three server instances behind Caddy, with Postgres, Redis,
+# Prometheus and Grafana.
+#
+# Three instances is not decoration. Holding one in-memory replica per document per
+# instance is the part of the design that can go wrong, and a single server would never
+# exercise the cluster bus or anti-entropy at all.
+#
+# Run it from this directory:
+#   docker compose up --build
+# Then open http://localhost (the client) and http://localhost:3000 (Grafana).
+
+x-server-env: &server-env
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  PORT: '3001'
+  DATABASE_URL: postgres://tandem:${POSTGRES_PASSWORD:-tandem}@postgres:5432/tandem
+  REDIS_URL: redis://redis:6379
+  ALLOWED_ORIGINS: ${TANDEM_ORIGIN:-http://localhost}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  # The deploy workflow migrates once, before any instance starts.
+  MIGRATE_ON_START: 'false'
+
+x-server: &server
+  build:
+    context: ..
+    dockerfile: deploy/docker/server.Dockerfile
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+  # Not published. The only way in is through Caddy, which is what makes killing an
+  # instance a test of the load balancer rather than of the client.
+  expose:
+    - '3001'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tandem
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tandem}
+      POSTGRES_DB: tandem
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U tandem -d tandem']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # No persistence: everything on the bus is in flight, and everything durable is in
+    # Postgres. A Redis that came back with stale messages would be worse than an empty
+    # one — anti-entropy handles the gap either way.
+    command: ['redis-server', '--appendonly', 'no', '--save', '']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Runs once and exits. The servers wait for it, so a local `docker compose up` needs
+  # no extra step, and in a real deploy the same image does the same job from the
+  # deploy workflow before any instance restarts.
+  migrate:
+    <<: *server
+    environment:
+      <<: *server-env
+      INSTANCE_ID: migrate
+    command: ['node', 'dist/migrate-only.js']
+    restart: 'no'
+    healthcheck:
+      disable: true
+
+  server-1:
+    <<: *server
+    environment:
+      <<: *server-env
+      INSTANCE_ID: server-1
+    depends_on:
+      # Restated in full: an explicit `depends_on` replaces the one from the anchor
+      # rather than merging with it.
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  server-2:
+    <<: *server
+    environment:
+      <<: *server-env
+      INSTANCE_ID: server-2
+    depends_on:
+      # Restated in full: an explicit `depends_on` replaces the one from the anchor
+      # rather than merging with it.
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  server-3:
+    <<: *server
+    environment:
+      <<: *server-env
+      INSTANCE_ID: server-3
+    depends_on:
+      # Restated in full: an explicit `depends_on` replaces the one from the anchor
+      # rather than merging with it.
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  caddy:
+    build:
+      context: ..
+      dockerfile: deploy/docker/web.Dockerfile
+    environment:
+      # A real host name here gets an automatic certificate from Let's Encrypt; the
+      # default serves plain HTTP locally.
+      TANDEM_DOMAIN: ${TANDEM_DOMAIN:-:80}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - '80:80'
+      - '443:443'
+    depends_on:
+      - server-1
+      - server-2
+      - server-3
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    # Bound to localhost: the dashboard is for whoever is on the machine, not the
+    # internet.
+    ports:
+      - '127.0.0.1:9090:9090'
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - '127.0.0.1:3000:3000'
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
+  prometheus-data:
+  grafana-data:

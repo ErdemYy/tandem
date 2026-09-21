@@ -1,0 +1,31 @@
+# Without this the build context carries the host's node_modules into the image, where
+# it overwrites the one pnpm just installed — with symlinks built for a different
+# operating system. It is also most of the context's size.
+node_modules
+**/node_modules
+
+# Build output. Everything shipped is produced inside the image.
+dist
+**/dist
+*.tsbuildinfo
+**/*.tsbuildinfo
+
+# History, tests and tooling: none of it runs in production.
+.git
+.github
+coverage
+playwright-report
+test-results
+e2e
+docs
+
+# `bench` and `packages/sim` stay in the context even though neither ships: a
+# frozen-lockfile install needs every workspace manifest, or pnpm refuses on the
+# grounds that the lockfile does not match the workspace.
+bench/src
+packages/sim/src
+
+# Never copy real configuration into an image.
+.env
+.env.*
+!.env.example

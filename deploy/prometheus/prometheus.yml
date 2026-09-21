@@ -1,0 +1,24 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: tandem
+    # Reached on the internal network. The instances' metrics port is never published
+    # by Caddy: operational numbers are not secrets, but they are a map of the system.
+    static_configs:
+      - targets:
+          - server-1:3001
+          - server-2:3001
+          - server-3:3001
+    relabel_configs:
+      # Without this every series is labelled with an opaque host:port. The instance
+      # name is what a dashboard needs when one server is behaving differently.
+      - source_labels: [__address__]
+        regex: '([^:]+):.*'
+        target_label: instance
+        replacement: '$1'
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']

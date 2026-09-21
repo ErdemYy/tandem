@@ -1,0 +1,67 @@
+# Caddy terminates TLS, serves the client, and load-balances the API and the
+# WebSocket across the server instances.
+#
+# TANDEM_DOMAIN decides the mode: a real host name gets an automatic certificate from
+# Let's Encrypt, and the default `:80` is for running the stack locally.
+
+# An explicit global block, even though it holds almost nothing. Without it the site
+# address below starts the file with `{`, and Caddy reads that as the global options
+# block rather than as a site.
+{
+	admin off
+}
+
+# The default lives in compose rather than here as `{$TANDEM_DOMAIN::80}`, because
+# Caddy applies that default only when the variable is *unset*. Compose always sets it,
+# so an empty value would expand to nothing and leave a block with no site address.
+{$TANDEM_DOMAIN} {
+	encode gzip zstd
+
+	# API and WebSocket. No sticky sessions: any instance can serve any document,
+	# which is the whole point of the cluster bus. `lb_policy` is least_conn rather
+	# than round_robin because WebSocket connections are long-lived — round_robin
+	# counts requests, and a connection is one request that lasts for hours.
+	# Both the bare path and the subtree: `/docs/*` does not match `/docs`, and the
+	# list and create endpoints live at exactly that path. Without the bare form they
+	# fall through to the static handler, which cheerfully answers with index.html —
+	# and the client fails parsing HTML as JSON rather than on anything that looks
+	# like a routing problem.
+	@api path /auth /auth/* /docs /docs/* /me /ws-ticket /share /share/* /healthz /ws
+	handle @api {
+		reverse_proxy server-1:3001 server-2:3001 server-3:3001 {
+			lb_policy least_conn
+			# Health checks take an instance out of rotation before a client is sent
+			# to it, rather than after.
+			health_uri /healthz
+			health_interval 5s
+			health_timeout 2s
+
+			# WebSocket upgrades need these forwarded intact.
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Everything else is the client: a single-page app, so unknown paths fall back to
+	# index.html rather than 404 — /d/<id> is a route, not a file.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		# Only sent over HTTPS, so it is inert in the local `:80` setup.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
