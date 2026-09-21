@@ -93,11 +93,25 @@ export const antiEntropyRepairs = new Counter({
   registers: [registry],
 });
 
+let busState: (() => boolean) | null = null;
+
 export const busConnected = new Gauge({
   name: 'tandem_bus_connected',
   help: 'Whether the cluster bus is connected (1) or not (0)',
   registers: [registry],
+  // Read at scrape time rather than on a timer. Set from the sweep instead, this gauge
+  // lagged reality by up to the sweep interval — thirty seconds, against a five second
+  // repair cycle. It went on reporting a healthy bus for half a minute after Redis had
+  // gone away, which is the one moment it is supposed to be believed.
+  collect() {
+    if (busState !== null) this.set(busState() ? 1 : 0);
+  },
 });
+
+/** Points the gauge at a live bus. */
+export function trackBusConnection(isConnected: () => boolean): void {
+  busState = isConnected;
+}
 
 export async function metricsText(): Promise<string> {
   return registry.metrics();

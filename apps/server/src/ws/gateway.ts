@@ -93,6 +93,8 @@ export class Gateway {
       void this.repairAll();
     });
 
+    metrics.trackBusConnection(() => this.#bus.connected());
+
     this.#sweeper = setInterval(() => {
       for (const room of this.#rooms.values()) room.sweepPresence();
       void this.sweepIdleRooms();
@@ -290,7 +292,6 @@ export class Gateway {
 
   #reportMetrics(): void {
     metrics.docsInMemory.set(this.#rooms.size);
-    metrics.busConnected.set(this.#bus.connected() ? 1 : 0);
 
     let pending = 0;
     let deleted = 0;
