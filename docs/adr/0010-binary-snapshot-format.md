@@ -84,6 +84,10 @@ per-message overhead is a few bytes and inspectability is worth more.
 
 ## Consequences
 
+- **Verified against real stored data, not only in tests.** After this change the
+  deployed cluster's database held 521 snapshots: 520 written as JSON by earlier
+  releases and one written as binary by this one. The end-to-end suite passes against
+  that mixture, so the compatibility claim is not a unit test's opinion of itself.
 - **Reading both formats is permanent, not transitional.** Snapshots outlive the code
   that wrote them: they sit in Postgres rows and in every browser's IndexedDB, including
   browsers that will not be opened for months. There is no migration and no flag day;
