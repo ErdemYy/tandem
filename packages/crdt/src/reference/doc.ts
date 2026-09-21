@@ -7,7 +7,7 @@ import type {
   Update,
   VersionVector,
 } from '../types.js';
-import { decodeUtf8, encodeUtf8 } from '../utf8.js';
+import { decodeAnyState, encodeBinaryState } from '../binary/state.js';
 
 /**
  * The reference implementation of the sequence CRDT: RGA, one element per UTF-16 code
@@ -28,15 +28,6 @@ interface Item {
   /** Exactly one UTF-16 code unit. */
   readonly value: string;
   deleted: boolean;
-}
-
-/** The current snapshot format. Written as the first field of every encoded state. */
-export const STATE_FORMAT_VERSION = 0;
-
-interface EncodedState {
-  readonly v: number;
-  readonly inserts: InsertOp[];
-  readonly deletes: DeleteRange[];
 }
 
 /**
@@ -442,13 +433,7 @@ export class Doc {
    * are always valid UTF-8 even when the document's text is not well-formed UTF-16.
    */
   encodeState(): Uint8Array {
-    const everything = this.updateSince({});
-    const state: EncodedState = {
-      v: STATE_FORMAT_VERSION,
-      inserts: everything.inserts,
-      deletes: everything.deletes,
-    };
-    return encodeUtf8(JSON.stringify(state));
+    return encodeBinaryState(this.updateSince({}));
   }
 
   /**
@@ -459,13 +444,8 @@ export class Doc {
    * produce itself — the format has no way to express a corrupt document order.
    */
   static decodeState(bytes: Uint8Array, clientId: ClientId): Doc {
-    const state = JSON.parse(decodeUtf8(bytes)) as EncodedState;
-    if (state.v !== STATE_FORMAT_VERSION) {
-      throw new Error(`Unsupported snapshot format version ${String(state.v)}`);
-    }
-
     const doc = new Doc(clientId);
-    doc.applyUpdate({ inserts: state.inserts, deletes: state.deletes });
+    doc.applyUpdate(decodeAnyState(bytes));
     if (doc.pendingCount !== 0) {
       throw new Error(
         `Corrupt snapshot: ${String(doc.pendingCount)} operations could not be applied`,

@@ -10,7 +10,8 @@
  * docs/adr/0002-rga-sequence-crdt.md. Start there, not here.
  */
 
-export { Doc, STATE_FORMAT_VERSION } from './reference/doc.js';
+export { Doc } from './reference/doc.js';
+export { STATE_FORMAT_BINARY, STATE_FORMAT_JSON } from './binary/state.js';
 /**
  * v1 stores consecutive characters as runs. Same algorithm, same results — checked
  * against the reference by `v1/doc.v1.test.ts` — but a different representation.

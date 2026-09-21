@@ -7,8 +7,7 @@ import type {
   Update,
   VersionVector,
 } from '../types.js';
-import { decodeUtf8, encodeUtf8 } from '../utf8.js';
-import { STATE_FORMAT_VERSION } from '../reference/doc.js';
+import { decodeAnyState, encodeBinaryState } from '../binary/state.js';
 import { OrderStatisticTree, type TreeNode, type Weighted } from './order-statistic-tree.js';
 
 /**
@@ -52,12 +51,6 @@ interface Block extends Weighted {
    * a scan.
    */
   node: TreeNode<Block> | null;
-}
-
-interface EncodedState {
-  readonly v: number;
-  readonly inserts: InsertOp[];
-  readonly deletes: DeleteRange[];
 }
 
 function key(id: OpId): string {
@@ -592,23 +585,12 @@ export class DocV2 {
   // -------------------------------------------------------------------- snapshots
 
   encodeState(): Uint8Array {
-    const everything = this.updateSince({});
-    const state: EncodedState = {
-      v: STATE_FORMAT_VERSION,
-      inserts: everything.inserts,
-      deletes: everything.deletes,
-    };
-    return encodeUtf8(JSON.stringify(state));
+    return encodeBinaryState(this.updateSince({}));
   }
 
   static decodeState(bytes: Uint8Array, clientId: ClientId): DocV2 {
-    const state = JSON.parse(decodeUtf8(bytes)) as EncodedState;
-    if (state.v !== STATE_FORMAT_VERSION) {
-      throw new Error(`Unsupported snapshot format version ${String(state.v)}`);
-    }
-
     const doc = new DocV2(clientId);
-    doc.applyUpdate({ inserts: state.inserts, deletes: state.deletes });
+    doc.applyUpdate(decodeAnyState(bytes));
     if (doc.pendingCount !== 0) {
       throw new Error(
         `Corrupt snapshot: ${String(doc.pendingCount)} operations could not be applied`,

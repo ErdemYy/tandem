@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { decodeUtf8 } from '../utf8.js';
+import { encodeJsonState, STATE_FORMAT_BINARY } from '../binary/state.js';
 import { applyCommand, editCommands, fuzzRuns } from './doc.testkit.js';
 import { Doc } from './doc.js';
 
@@ -69,13 +69,34 @@ describe('Doc — snapshots', () => {
   });
 
   it('writes a format version first, and refuses a version it does not understand', () => {
+    // The assertion this test was written for in Phase 1 is unchanged; the format it
+    // checks is not. Snapshots are binary from Phase 6 on, so the version is the first
+    // byte rather than the first JSON field. See ADR-0010.
     const doc = new Doc('A');
     doc.insert(0, 'hi');
-    const header = JSON.parse(decodeUtf8(doc.encodeState())) as { v: number };
-    expect(header.v).toBe(0);
+    expect(doc.encodeState()[0]).toBe(STATE_FORMAT_BINARY);
 
-    const bogus = new TextEncoder().encode(JSON.stringify({ v: 99, inserts: [], deletes: [] }));
-    expect(() => Doc.decodeState(bogus, 'B')).toThrow(/version/i);
+    const bogusBinary = Uint8Array.from([99, 0, 0, 0]);
+    expect(() => Doc.decodeState(bogusBinary, 'B')).toThrow(/format/i);
+
+    const bogusJson = new TextEncoder().encode(JSON.stringify({ v: 99, inserts: [], deletes: [] }));
+    expect(() => Doc.decodeState(bogusJson, 'B')).toThrow(/version/i);
+  });
+
+  it('still reads a snapshot written by the previous release', () => {
+    // Snapshots outlive the code that wrote them: they sit in Postgres and in every
+    // browser's IndexedDB. A release that could not read the old format would lose every
+    // document written before it.
+    const doc = new Doc('A');
+    doc.insert(0, 'written as JSON');
+    doc.delete(0, 8);
+
+    const asJson = encodeJsonState(doc.updateSince({}));
+    expect(asJson[0]).toBe(0x7b);
+
+    const restored = Doc.decodeState(asJson, 'B');
+    expect(restored.toString()).toBe(doc.toString());
+    expect(restored.versionVector()).toEqual(doc.versionVector());
   });
 
   it('survives text whose UTF-16 is not well formed', () => {
