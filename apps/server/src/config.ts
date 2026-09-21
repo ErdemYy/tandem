@@ -17,6 +17,12 @@ const schema = z.object({
   INSTANCE_ID: z.string().min(1).optional(),
   /** Comma-separated origins allowed to call the API and open sockets. */
   ALLOWED_ORIGINS: z.string().default('http://localhost:5173'),
+  /**
+   * Optional. Without it the server runs as a single instance: no cross-instance
+   * broadcast, and tickets held in this process. That is a valid deployment, not a
+   * degraded one, so an absent URL is not an error.
+   */
+  REDIS_URL: z.string().min(1).optional(),
 });
 
 export interface ServerConfig {
@@ -27,6 +33,7 @@ export interface ServerConfig {
   readonly instanceId: string;
   readonly allowedOrigins: string[];
   readonly secureCookies: boolean;
+  readonly redisUrl: string | null;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -45,6 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     nodeEnv: config.NODE_ENV,
     databaseUrl: config.DATABASE_URL,
     instanceId: config.INSTANCE_ID ?? randomUUID().slice(0, 8),
+    redisUrl: config.REDIS_URL ?? null,
     allowedOrigins: config.ALLOWED_ORIGINS.split(',')
       .map((origin) => origin.trim())
       .filter((origin) => origin.length > 0),

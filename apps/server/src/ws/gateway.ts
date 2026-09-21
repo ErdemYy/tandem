@@ -3,9 +3,12 @@ import type { Server } from 'node:http';
 import { CLOSE_CODES, LIMITS, type JoinMessage } from '@tandem/protocol';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 
+import { nullBus, type ClusterBus, type DocumentBroadcast } from '../cluster/bus.js';
 import type { DocumentRepository } from '../docs/repository.js';
 import { DocRoom } from '../docs/room.js';
 import type { DocumentStore } from '../docs/store.js';
+import * as metrics from '../metrics/registry.js';
+import type { Logger } from '../observability/logger.js';
 import { Connection, type Authorisation } from './connection.js';
 import type { TicketStore } from './tickets.js';
 
@@ -13,8 +16,8 @@ import type { TicketStore } from './tickets.js';
  * Wires the connection state machine to real WebSockets, and owns the room cache.
  *
  * This file deliberately contains no protocol logic. Everything that decides what a
- * message means lives in `connection.ts`; what is left here is socket lifecycle and
- * room lifetime, and both are kept boring on purpose.
+ * message means lives in `connection.ts`; what is left here is socket lifecycle, room
+ * lifetime, and keeping this instance's rooms in step with the other instances.
  */
 
 /**
@@ -29,14 +32,18 @@ function textOf(data: RawData): string {
 }
 
 export interface GatewayOptions {
-  /** Identifies this server instance. Phase 5 uses it to filter its own Redis echoes. */
+  /** Identifies this server instance, so it can ignore the echo of its own broadcasts. */
   readonly instanceId: string;
   readonly store: DocumentStore;
   readonly repository: DocumentRepository;
   readonly tickets: TicketStore;
+  readonly logger: Logger;
+  readonly bus?: ClusterBus;
   /** How long a room stays in memory after its last member leaves. */
   readonly roomIdleMs?: number;
   readonly sweepIntervalMs?: number;
+  /** How often to check the log for operations the bus did not deliver. */
+  readonly repairIntervalMs?: number;
 }
 
 export class Gateway {
@@ -45,10 +52,22 @@ export class Gateway {
   /** In-flight loads, so two simultaneous joins do not each replay the log. */
   readonly #loading = new Map<string, Promise<DocRoom>>();
   readonly #options: Required<GatewayOptions>;
+  readonly #bus: ClusterBus;
+  readonly #log: Logger;
   readonly #sweeper: ReturnType<typeof setInterval>;
+  readonly #repairer: ReturnType<typeof setInterval>;
+  #shuttingDown = false;
 
   constructor(server: Server, options: GatewayOptions) {
-    this.#options = { roomIdleMs: 60_000, sweepIntervalMs: 30_000, ...options };
+    this.#options = {
+      roomIdleMs: 60_000,
+      sweepIntervalMs: 30_000,
+      repairIntervalMs: 5_000,
+      bus: options.bus ?? nullBus(),
+      ...options,
+    };
+    this.#bus = this.#options.bus;
+    this.#log = options.logger;
 
     this.#wss = new WebSocketServer({
       server,
@@ -63,18 +82,31 @@ export class Gateway {
       this.#attach(socket);
     });
 
+    void this.#bus.subscribe((documentId, message) => {
+      this.#receiveBroadcast(documentId, message);
+    });
+
+    // Anything published while this instance was reconnecting is gone — pub/sub does
+    // not replay. Every room re-reads the log instead.
+    this.#bus.onReconnect(() => {
+      this.#log.warn({ rooms: this.#rooms.size }, 'cluster bus reconnected, repairing rooms');
+      void this.repairAll();
+    });
+
     this.#sweeper = setInterval(() => {
-      // Presence expires far sooner than a room does, so it is swept on every tick
-      // while room eviction waits for the idle timeout.
       for (const room of this.#rooms.values()) room.sweepPresence();
       void this.sweepIdleRooms();
+      this.#reportMetrics();
     }, this.#options.sweepIntervalMs);
-    // Unref'd so an idle server can still exit; a room sweep is never a reason to keep
-    // the process alive.
     this.#sweeper.unref();
+
+    this.#repairer = setInterval(() => {
+      void this.repairAll();
+    }, this.#options.repairIntervalMs);
+    this.#repairer.unref();
   }
 
-  /** Rooms currently held in memory. A metric in Phase 5; a test hook before then. */
+  /** Rooms currently held in memory. */
   get roomCount(): number {
     return this.#rooms.size;
   }
@@ -84,6 +116,19 @@ export class Gateway {
   }
 
   #attach(socket: WebSocket): void {
+    if (this.#shuttingDown) {
+      socket.close(CLOSE_CODES.shuttingDown, 'server shutting down');
+      return;
+    }
+
+    metrics.wsConnections.inc();
+    let counted = true;
+    const uncount = (): void => {
+      if (!counted) return;
+      counted = false;
+      metrics.wsConnections.dec();
+    };
+
     const connection = new Connection(
       {
         send: (data) => {
@@ -106,16 +151,19 @@ export class Gateway {
         socket.close(CLOSE_CODES.badMessage, 'binary frames are not supported');
         return;
       }
-      void connection.handleMessage(textOf(data)).catch(() => {
+      void connection.handleMessage(textOf(data)).catch((error: unknown) => {
+        this.#log.error({ err: error, docId: connection.docId }, 'failed to handle a message');
         socket.close(CLOSE_CODES.internal, 'internal error');
       });
     });
 
     socket.on('close', () => {
+      uncount();
       connection.handleClose();
     });
 
     socket.on('error', () => {
+      uncount();
       connection.handleClose();
     });
   }
@@ -129,7 +177,7 @@ export class Gateway {
    * the user can read would open any document at all.
    */
   async #authorise(join: JoinMessage): Promise<Authorisation | null> {
-    const ticket = this.#options.tickets.redeem(join.ticket);
+    const ticket = await this.#options.tickets.redeem(join.ticket);
     if (ticket === null) return null;
     if (ticket.documentId !== join.docId) return null;
 
@@ -150,9 +198,18 @@ export class Gateway {
     const inFlight = this.#loading.get(documentId);
     if (inFlight !== undefined) return inFlight;
 
-    const load = DocRoom.load(documentId, `server:${this.#options.instanceId}`, this.#options.store)
+    const load = DocRoom.load(
+      documentId,
+      `server:${this.#options.instanceId}`,
+      this.#options.store,
+      {
+        instanceId: this.#options.instanceId,
+        bus: this.#bus,
+      },
+    )
       .then((room) => {
         this.#rooms.set(documentId, room);
+        this.#log.info({ docId: documentId }, 'document loaded into memory');
         return room;
       })
       .finally(() => {
@@ -161,6 +218,51 @@ export class Gateway {
 
     this.#loading.set(documentId, load);
     return load;
+  }
+
+  /**
+   * Applies a broadcast from another instance.
+   *
+   * Ignored when this instance published it: the room has already applied, written and
+   * fanned it out, and doing it again would send every client a duplicate.
+   *
+   * Ignored, too, for a document this instance does not hold. Loading it in order to
+   * apply an update nobody here is reading would turn every instance into a replica of
+   * every document.
+   */
+  #receiveBroadcast(documentId: string, message: DocumentBroadcast): void {
+    if (message.instanceId === this.#options.instanceId) return;
+    const room = this.#rooms.get(documentId);
+    if (room === undefined) return;
+
+    if (message.kind === 'ops') room.applyRemote(message.update, message.lastGlobalSeq);
+    else room.applyRemotePresence(message.clientId, message.state);
+  }
+
+  /**
+   * Re-reads the log for every room, in case the bus dropped something.
+   *
+   * Runs on a timer as well as on reconnection, because a single lost message leaves no
+   * trace: the bus never knows it failed to deliver, and neither does the receiver.
+   */
+  async repairAll(): Promise<number> {
+    let recovered = 0;
+    for (const room of [...this.#rooms.values()]) {
+      try {
+        const count = await room.repair();
+        if (count > 0) {
+          recovered += count;
+          metrics.antiEntropyRepairs.inc(count);
+          this.#log.warn(
+            { docId: room.docId, operations: count },
+            'recovered operations from the log',
+          );
+        }
+      } catch (error) {
+        this.#log.error({ err: error, docId: room.docId }, 'anti-entropy read failed');
+      }
+    }
+    return recovered;
   }
 
   /**
@@ -176,15 +278,45 @@ export class Gateway {
       if (room.memberCount > 0 || now - room.lastActivity < this.#options.roomIdleMs) continue;
       // Snapshot on the way out, so the next load starts from here rather than replaying
       // everything since the last threshold crossing.
-      await room.snapshotNow().catch(() => false);
+      await room.snapshotNow().catch((error: unknown) => {
+        this.#log.error({ err: error, docId: documentId }, 'failed to snapshot before eviction');
+        return false;
+      });
       this.#rooms.delete(documentId);
       dropped += 1;
     }
     return dropped;
   }
 
+  #reportMetrics(): void {
+    metrics.docsInMemory.set(this.#rooms.size);
+    metrics.busConnected.set(this.#bus.connected() ? 1 : 0);
+
+    let pending = 0;
+    let deleted = 0;
+    let total = 0;
+    for (const room of this.#rooms.values()) {
+      pending += room.pendingCount;
+      deleted += room.doc.deletedCount;
+      total += room.doc.length + room.doc.deletedCount;
+    }
+    metrics.pendingOps.set(pending);
+    metrics.tombstoneRatio.set(total === 0 ? 0 : deleted / total);
+  }
+
+  /**
+   * Stops taking work and lets what is in flight finish.
+   *
+   * New connections are refused first, then the open ones are told why they are being
+   * closed — a close code the client understands means it reconnects with backoff
+   * instead of treating the disconnection as an error. Finally every room is flushed,
+   * so an edit accepted a millisecond before the signal is still durable.
+   */
   async close(): Promise<void> {
+    this.#shuttingDown = true;
     clearInterval(this.#sweeper);
+    clearInterval(this.#repairer);
+
     for (const socket of this.#wss.clients) {
       socket.close(CLOSE_CODES.shuttingDown, 'server shutting down');
     }
@@ -195,11 +327,12 @@ export class Gateway {
       });
     });
 
-    // Everything that was acknowledged is already durable; this catches operations that
-    // arrived inside the last flush window.
     for (const room of this.#rooms.values()) {
-      await room.flush().catch(() => undefined);
+      await room.flush().catch((error: unknown) => {
+        this.#log.error({ err: error, docId: room.docId }, 'failed to flush during shutdown');
+      });
     }
     this.#rooms.clear();
+    await this.#bus.close();
   }
 }

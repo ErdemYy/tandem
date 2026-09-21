@@ -294,7 +294,7 @@ export function registerDocumentRoutes(
     const role = await repository.roleOf(body.data.docId, user.id);
     if (role === null) return reply.code(404).send({ error: 'not found' });
 
-    const token = tickets.issue({ userId: user.id, documentId: body.data.docId, role });
+    const token = await tickets.issue({ userId: user.id, documentId: body.data.docId, role });
     return reply.send({ ticket: token, role });
   });
 }

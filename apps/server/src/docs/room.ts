@@ -1,6 +1,9 @@
 import type { Doc, Update, VersionVector } from '@tandem/crdt';
 import type { AwarenessState } from '@tandem/protocol';
 
+import type { ClusterBus } from '../cluster/bus.js';
+import { nullBus } from '../cluster/bus.js';
+import * as metrics from '../metrics/registry.js';
 import type { DocumentStore } from './store.js';
 
 /**
@@ -25,6 +28,9 @@ export interface RoomMember {
 }
 
 export interface RoomOptions {
+  /** Identifies this instance, so its own broadcasts can be ignored on the way back. */
+  readonly instanceId?: string;
+  readonly bus?: ClusterBus;
   /** How long to accumulate operations before writing them. */
   readonly flushMs?: number;
   /** Write immediately once this many operations are waiting. */
@@ -43,6 +49,8 @@ interface BatchEntry {
 interface Waiter {
   readonly member: RoomMember;
   readonly mid: number;
+  /** When the update arrived, so the ack can be timed from the client's point of view. */
+  readonly receivedAt: number;
 }
 
 interface Presence {
@@ -51,6 +59,7 @@ interface Presence {
 }
 
 const DEFAULTS = {
+  instanceId: 'single',
   flushMs: 20,
   flushOps: 100,
   snapshotEvery: 5000,
@@ -80,8 +89,26 @@ export class DocRoom {
   readonly #options: Required<RoomOptions>;
   readonly #members = new Set<RoomMember>();
 
+  readonly #bus: ClusterBus;
+
   #lastActivity = Date.now();
-  /** Highest `global_seq` this room has written or replayed. The anti-entropy cursor. */
+  /** Operations pulled from the log by anti-entropy rather than heard on the bus. */
+  #repairs = 0;
+  /**
+   * The anti-entropy cursor: everything at or below this `global_seq` has been applied.
+   *
+   * It is advanced **only** by reading the log — not by this room's own writes, and not
+   * by what arrives on the bus. That looks overcautious and is not. Suppose instance A
+   * writes operation 5 and the bus loses it, then this instance writes operation 6. The
+   * highest number seen here is now 6, but 5 has never been applied. A cursor that
+   * tracked "highest written" would ask for everything above 6 and step over 5 forever
+   * — which is precisely the failure ADR-0005 set out to make impossible, reintroduced
+   * one layer up.
+   *
+   * A read of `> cursor` returns a contiguous run, so the value after a read really
+   * does mean "everything up to here". That also makes it the only safe bound to put on
+   * a snapshot.
+   */
   #lastGlobalSeq: number;
   #lastSnapshotSeq: number;
 
@@ -114,7 +141,8 @@ export class DocRoom {
     this.#store = store;
     this.#lastGlobalSeq = lastGlobalSeq;
     this.#lastSnapshotSeq = lastSnapshotSeq;
-    this.#options = { ...DEFAULTS, ...options };
+    this.#options = { ...DEFAULTS, bus: options.bus ?? nullBus(), ...options };
+    this.#bus = this.#options.bus;
   }
 
   /** Rebuilds the room from the newest snapshot plus everything after it. */
@@ -141,6 +169,11 @@ export class DocRoom {
     return this.#lastGlobalSeq;
   }
 
+  /** How many operations this room has had to fetch from the log. A Phase 5 metric. */
+  get repairCount(): number {
+    return this.#repairs;
+  }
+
   /** Operations still waiting for a dependency. Should return to zero. */
   get pendingCount(): number {
     return this.doc.pendingCount;
@@ -158,7 +191,18 @@ export class DocRoom {
   leave(member: RoomMember): void {
     this.#members.delete(member);
     this.#lastActivity = Date.now();
-    if (this.#presence.delete(member.clientId)) this.#broadcastPresence();
+    if (this.#presence.delete(member.clientId)) {
+      this.#broadcastPresence();
+      // The other instances are serving the rest of the room and have their own copy of
+      // this cursor. Without telling them, it lingers until the presence TTL expires —
+      // half a minute of a caret belonging to somebody who has closed the tab.
+      void this.#bus.publish(this.docId, {
+        kind: 'presence',
+        instanceId: this.#options.instanceId,
+        clientId: member.clientId,
+        state: null,
+      });
+    }
     // Anything this member was waiting on will never be acknowledged, but the
     // operations themselves are already integrated and will still be written.
     this.#waiters = this.#waiters.filter((waiter) => waiter.member !== member);
@@ -178,16 +222,28 @@ export class DocRoom {
    * loses focus. It is not the same as disconnecting.
    */
   setPresence(member: RoomMember, state: AwarenessState | null, now: number = Date.now()): void {
-    if (state === null) {
-      if (!this.#presence.delete(member.clientId)) return;
-    } else {
-      this.#presence.set(member.clientId, {
-        state,
-        expiresAt: now + this.#options.presenceTtlMs,
-      });
-    }
-    this.#expirePresence(now);
+    this.#recordPresence(member.clientId, state, now);
     this.#broadcastPresence(member);
+    // The other instances are serving the rest of the room. Without this, two people on
+    // different servers see each other's edits but not each other's cursors.
+    void this.#bus.publish(this.docId, {
+      kind: 'presence',
+      instanceId: this.#options.instanceId,
+      clientId: member.clientId,
+      state,
+    });
+  }
+
+  /** Applies a cursor that arrived from another instance. */
+  applyRemotePresence(clientId: string, state: AwarenessState | null): void {
+    this.#recordPresence(clientId, state, Date.now());
+    this.#broadcastPresence();
+  }
+
+  #recordPresence(clientId: string, state: AwarenessState | null, now: number): void {
+    if (state === null) this.#presence.delete(clientId);
+    else this.#presence.set(clientId, { state, expiresAt: now + this.#options.presenceTtlMs });
+    this.#expirePresence(now);
   }
 
   /** Everyone's presence except the asker's own, which they already know. */
@@ -242,11 +298,17 @@ export class DocRoom {
    * durable, or a replay would hand it back and it would block again.
    */
   submit(member: RoomMember, update: Update, mid: number): void {
+    const receivedAt = Date.now();
+    metrics.opsReceived.inc({ kind: 'ins' }, update.inserts.length);
+    metrics.opsReceived.inc({ kind: 'del' }, update.deletes.length);
+
     const before = this.doc.versionVector();
     const deletedBefore = this.doc.deletedCount;
 
+    const stopApplyTimer = metrics.applyUpdateSeconds.startTimer();
     this.doc.applyUpdate(update);
-    this.#lastActivity = Date.now();
+    stopApplyTimer();
+    this.#lastActivity = receivedAt;
 
     const inserts = this.doc.updateSince(before).inserts;
     // `updateSince` reports the document's whole delete set, which grows without bound.
@@ -257,7 +319,7 @@ export class DocRoom {
     if (inserts.length > 0 || deletesLanded) {
       this.#batch.push({ origin: member, update: effective });
     }
-    this.#waiters.push({ member, mid });
+    this.#waiters.push({ member, mid, receivedAt });
 
     if (this.unflushedOps >= this.#options.flushOps) {
       void this.flush();
@@ -301,10 +363,16 @@ export class DocRoom {
         deletes: entries.flatMap((entry) => entry.update.deletes),
       };
 
+      let lastWritten = this.#lastGlobalSeq;
       try {
         if (countOps(merged) > 0) {
+          const stopWriteTimer = metrics.pgWriteSeconds.startTimer();
           const written = await this.#store.persist(this.docId, merged);
-          this.#lastGlobalSeq = Math.max(this.#lastGlobalSeq, written.lastGlobalSeq);
+          stopWriteTimer();
+          metrics.opsPersisted.inc(written.opsWritten);
+          // Deliberately not assigned to the cursor — see the field's comment. The next
+          // anti-entropy read picks these up along with anything the bus dropped.
+          lastWritten = written.lastGlobalSeq;
         }
       } catch (error) {
         // The operations are integrated in memory but not durable. Telling the senders
@@ -314,10 +382,28 @@ export class DocRoom {
         throw error;
       }
 
-      for (const waiter of waiters) waiter.member.ack(waiter.mid);
+      const ackedAt = Date.now();
+      for (const waiter of waiters) {
+        metrics.ackLatencySeconds.observe((ackedAt - waiter.receivedAt) / 1000);
+        waiter.member.ack(waiter.mid);
+      }
       for (const member of this.#members) {
         const forMember = mergeExcept(entries, member);
         if (countOps(forMember) > 0) member.send(forMember);
+      }
+
+      // Published after the commit, so another instance never hears about an operation
+      // that is not yet durable here. A failed publish is not a failed edit: the other
+      // instances pick it up through anti-entropy.
+      if (countOps(merged) > 0) {
+        const stopPublishTimer = metrics.redisPublishSeconds.startTimer();
+        await this.#bus.publish(this.docId, {
+          kind: 'ops',
+          instanceId: this.#options.instanceId,
+          update: merged,
+          lastGlobalSeq: lastWritten,
+        });
+        stopPublishTimer();
       }
 
       await this.#maybeSnapshot();
@@ -327,6 +413,64 @@ export class DocRoom {
     // inherit the rejection.
     this.#flushing = run.catch(() => undefined);
     return run;
+  }
+
+  // ------------------------------------------------------- cross-instance sync
+
+  /**
+   * Applies an update that arrived from another instance.
+   *
+   * Memory only — the instance that took the edit from its client has already written
+   * it. Writing it again would duplicate the rows and, worse, spend this document's
+   * counter on operations that are already numbered.
+   */
+  applyRemote(update: Update, _lastGlobalSeq: number): void {
+    const before = this.doc.versionVector();
+    const deletedBefore = this.doc.deletedCount;
+
+    this.doc.applyUpdate(update);
+    this.#lastActivity = Date.now();
+    // The broadcast's `global_seq` is not adopted as the cursor: a message that arrived
+    // says nothing about the messages that did not. Only a log read can move it.
+
+    const inserts = this.doc.updateSince(before).inserts;
+    const deletesLanded = this.doc.deletedCount > deletedBefore;
+    if (inserts.length === 0 && !deletesLanded) return;
+
+    const effective: Update = { inserts, deletes: deletesLanded ? update.deletes : [] };
+    for (const member of this.#members) member.send(effective);
+  }
+
+  /**
+   * Catches up from the operation log.
+   *
+   * Redis pub/sub is at-most-once: a message published while this instance was
+   * reconnecting is gone, and nothing will ever resend it. This reads everything above
+   * the room's cursor instead, which is only sound because counter order is commit
+   * order — see ADR-0005. With the plan's `bigserial` the cursor could step over an
+   * operation that had not committed yet and never come back for it.
+   *
+   * Returns how many operations had to be recovered.
+   */
+  async repair(): Promise<number> {
+    const { update, lastGlobalSeq } = await this.#store.operationsSince(
+      this.docId,
+      this.#lastGlobalSeq,
+    );
+    this.#lastGlobalSeq = Math.max(this.#lastGlobalSeq, lastGlobalSeq);
+    if (countOps(update) === 0) return 0;
+
+    // Most of what comes back is this room's own work, which it already has. Only the
+    // operations that actually change something were missed, and counting those is what
+    // makes the metric mean "the bus dropped this many" rather than "the log is busy".
+    const before = this.doc.versionVector();
+    const deletedBefore = this.doc.deletedCount;
+    this.applyRemote(update, lastGlobalSeq);
+
+    const recovered =
+      this.doc.updateSince(before).inserts.length + (this.doc.deletedCount - deletedBefore);
+    this.#repairs += recovered;
+    return recovered;
   }
 
   async #maybeSnapshot(): Promise<void> {
