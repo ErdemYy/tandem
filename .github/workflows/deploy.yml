@@ -1,0 +1,90 @@
+name: Deploy
+
+# Manual, and only from main. A collaborative editor that deploys itself on every push
+# is a collaborative editor that interrupts everybody mid-sentence whenever someone
+# merges a typo fix — the rolling restart is graceful, but it is not free.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The commit to deploy
+        required: false
+        default: main
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy to the host
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Check the commit passed CI
+        uses: actions/github-script@v7
+        with:
+          script: |
+            // Deploying something that never went green is the failure mode a manual
+            // trigger makes easiest, so it is checked rather than trusted.
+            const { data } = await github.rest.checks.listForRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: context.sha,
+            });
+            const failed = data.check_runs.filter(
+              (run) => run.conclusion !== null && run.conclusion !== 'success' && run.conclusion !== 'skipped',
+            );
+            if (failed.length > 0) {
+              core.setFailed(`these checks did not pass: ${failed.map((r) => r.name).join(', ')}`);
+            }
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script_stop: true
+          # Migrations run once, before any instance restarts. Three servers racing the
+          # same migration is safe in Postgres but it is still the wrong shape, and a
+          # failed migration must stop the deploy rather than take the fleet with it.
+          #
+          # The servers are then restarted one at a time, so at no point are all three
+          # down — SIGTERM lets each one drain, and Caddy's health check routes around
+          # whichever is restarting.
+          script: |
+            set -euo pipefail
+            cd ${{ secrets.DEPLOY_PATH }}
+            git fetch --all
+            git checkout ${{ inputs.ref }}
+            git reset --hard origin/${{ inputs.ref }}
+
+            docker compose -f deploy/compose.yml build
+            docker compose -f deploy/compose.yml up -d postgres redis
+            docker compose -f deploy/compose.yml run --rm --no-deps server-1 \
+              node dist/migrate-only.js
+
+            for instance in server-1 server-2 server-3; do
+              docker compose -f deploy/compose.yml up -d --no-deps "$instance"
+              sleep 10
+            done
+
+            docker compose -f deploy/compose.yml up -d caddy prometheus grafana
+            docker image prune -f
+
+      - name: Check it came back
+        run: |
+          for attempt in $(seq 1 20); do
+            if curl -fsS "${{ secrets.DEPLOY_URL }}/healthz" >/dev/null; then
+              echo "healthy"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "the deployed service never answered /healthz" >&2
+          exit 1
