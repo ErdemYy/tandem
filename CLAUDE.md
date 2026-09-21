@@ -15,6 +15,11 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
 - `pnpm build` build every package
 - `pnpm bench` CRDT benchmarks (`bench/`)
 - `docker compose up -d postgres redis` local backing services
+- `docker compose -f deploy/compose.yml up --build` the full stack: three server
+  instances behind Caddy, plus Prometheus and Grafana
+- `E2E_BASE_URL=http://localhost pnpm test:e2e` run the end-to-end suite against that
+  stack instead of the dev servers. This is how cluster behaviour is verified; several
+  bugs only ever appeared with more than one instance.
 - `pnpm --filter @tandem/server db:generate` generate a migration after a schema change
 
 ## Environment

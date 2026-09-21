@@ -4,9 +4,10 @@ A real-time collaborative text editor built on a sequence CRDT written from scra
 no Yjs, no Automerge in the core. Multiple people edit the same document at the same
 time, keep working offline, and every replica converges on the same text.
 
-> **Status: Phase 4 of 7.** The editor now works offline, shows where everyone else's
-> cursor is, and keeps a version history you can restore from. What is left is running
-> it across several servers, measuring it, and shipping it. The full roadmap is in
+> **Status: Phase 5 of 7.** The editor works offline, shows where everyone else's
+> cursor is, and keeps a version history you can restore from. It now runs as three
+> instances behind a load balancer, with metrics and structured logs. What is left is
+> measuring it and hardening it. The full roadmap is in
 > [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
 
 ## Why this exists
@@ -62,6 +63,7 @@ packages/
   protocol/   Message types and zod schemas shared by client and server
   sim/        Deterministic, seeded network simulator and fuzz harness
 bench/        CRDT benchmarks, including the Yjs comparison
+deploy/       Compose stack, Dockerfiles, Caddy, Prometheus and Grafana
 docs/
   PROJECT_PLAN.md   The full seven-phase plan
   adr/              Architecture Decision Records
@@ -80,9 +82,30 @@ browser and on the server. ESLint enforces this, and the rules are covered by CI
 | 2     | Protocol, minimal server, editor, first live sync     | ✅ done |
 | 3     | Auth, documents, authorization, Postgres persistence  | ✅ done |
 | 4     | Offline, presence, version history, undo              | ✅ done |
-| 5     | Horizontal scaling, observability, deployment         | next    |
-| 6     | Performance (v1/v2), benchmarks, load testing         |         |
+| 5     | Horizontal scaling, observability, deployment         | ✅ done |
+| 6     | Performance (v1/v2), benchmarks, load testing         | next    |
 | 7     | Hardening, documentation, demo                        |         |
+
+## Running the whole stack
+
+Three server instances behind Caddy, with Postgres, Redis, Prometheus and Grafana:
+
+```bash
+docker compose -f deploy/compose.yml up --build
+```
+
+The client is then on <http://localhost> and Grafana on <http://localhost:3000>.
+Three instances is not decoration: each one holds its own in-memory replica of every
+document it serves, so a single server would never exercise the cluster bus or the
+anti-entropy sweep that repairs what the bus drops. See
+[ADR-0007](docs/adr/0007-cluster-bus-and-anti-entropy.md).
+
+The end-to-end suite can be pointed at that stack instead of the dev servers, which is
+how the cluster is actually verified:
+
+```bash
+E2E_BASE_URL=http://localhost pnpm test:e2e
+```
 
 ## License
 
