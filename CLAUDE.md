@@ -30,6 +30,7 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
 - TypeScript is pinned to 6.0.x on purpose: `typescript-eslint` does not support the
   TypeScript 7 native port yet, and typed linting is a CI gate. See ADR-0003.
 - ADR number 0002 is reserved for the CRDT algorithm decision in Phase 1.
+- The end-to-end suite needs Postgres too, because the whole stack runs against it.
 
 ## Rules
 

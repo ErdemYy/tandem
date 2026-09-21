@@ -55,11 +55,24 @@ export async function typeInto(page: Page, text: string): Promise<void> {
   await page.keyboard.type(text, { delay: 12 });
 }
 
+/**
+ * The document's text, as the editor shows it.
+ *
+ * Read line by line with the peer cursor widgets stripped out. Those widgets live
+ * inside the editor's content, so reading the whole element would report a colleague's
+ * name as part of the document.
+ */
 export async function editorText(page: Page): Promise<string> {
-  // `.cm-content` renders each line as its own element, so innerText is the honest way
-  // to read the document back out. Non-breaking spaces are how CodeMirror renders
-  // trailing spaces, and they are not what the document contains.
-  return (await page.locator('.cm-content').innerText()).replace(/ /g, ' ');
+  const lines = await page.evaluate(() =>
+    [...document.querySelectorAll('.cm-content .cm-line')].map((line) => {
+      const copy = line.cloneNode(true) as HTMLElement;
+      for (const caret of copy.querySelectorAll('.peer-caret')) caret.remove();
+      return copy.textContent ?? '';
+    }),
+  );
+  // Non-breaking spaces are how CodeMirror renders trailing spaces; they are not what
+  // the document contains.
+  return lines.join('\n').replace(/ /g, ' ');
 }
 
 /** Shares a document with another account, from the owner's editor page. */
