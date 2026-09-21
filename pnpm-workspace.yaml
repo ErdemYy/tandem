@@ -9,3 +9,13 @@ allowBuilds:
   # esbuild's postinstall places the platform-specific native binary.
   # Without it both vite and tsx fail to start.
   esbuild: true
+
+# drizzle-kit depends on the deprecated @esbuild-kit packages, which pin an esbuild old
+# enough to carry GHSA-67mh-4wv8-2f99 — its development server will answer a request from
+# any website. It is a development-only path and that server is never started here, but a
+# known advisory in the tree is worth removing rather than explaining. The newest
+# drizzle-kit has the same dependency, so upgrading does not help.
+#
+# pnpm reads workspace overrides from this file rather than from package.json.
+overrides:
+  '@esbuild-kit/core-utils>esbuild': '>=0.25.0'

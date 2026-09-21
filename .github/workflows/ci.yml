@@ -72,6 +72,11 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # The task classifier in .claude/hooks/ is a real program that runs on every
+      # request. Its self-test is a second, so it runs here rather than on trust.
+      - name: Task classifier self-test
+        run: pnpm routing:test
+
   e2e:
     name: end-to-end
     runs-on: ubuntu-latest
