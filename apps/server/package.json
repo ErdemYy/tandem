@@ -6,19 +6,29 @@
   "description": "Fastify HTTP + WebSocket server for Tandem.",
   "main": "./dist/main.js",
   "scripts": {
-    "dev": "tsx watch src/main.ts",
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
     "build": "tsc --build",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.2",
+    "@fastify/cors": "^11.3.0",
+    "@fastify/helmet": "^13.1.1",
+    "@noble/hashes": "^2.4.0",
     "@tandem/crdt": "workspace:*",
     "@tandem/protocol": "workspace:*",
+    "drizzle-orm": "^0.45.2",
     "fastify": "^5.12.5",
-    "ws": "^8.21.3"
+    "nanoid": "^6.0.1",
+    "postgres": "^3.4.9",
+    "ws": "^8.21.3",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.2",
     "@types/ws": "^8.18.1",
+    "drizzle-kit": "^0.31.10",
     "tsx": "^4.23.13"
   }
 }
