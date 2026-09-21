@@ -7,7 +7,7 @@
  * only compares an implementation against its own earlier self cannot answer that.
  */
 
-import { Doc, DocV1 } from '@tandem/crdt';
+import { Doc, DocV1, DocV2 } from '@tandem/crdt';
 import * as Y from 'yjs';
 
 /** What every subject must do to be measured on a trace. */
@@ -191,9 +191,14 @@ export const TANDEM_V1: Subject = {
     new TandemReplica(new DocV1(clientId), (bytes, id) => DocV1.decodeState(bytes, id)),
 };
 
+export const TANDEM_V2: Subject = {
+  name: 'Tandem v2',
+  create: (clientId) => new TandemReplica(new DocV2(clientId), (b, id) => DocV2.decodeState(b, id)),
+};
+
 export const YJS: Subject = {
   name: 'Yjs',
   create: (clientId) => new YjsReplica(clientId),
 };
 
-export const SUBJECTS: readonly Subject[] = [TANDEM_V0, TANDEM_V1, YJS];
+export const SUBJECTS: readonly Subject[] = [TANDEM_V0, TANDEM_V1, TANDEM_V2, YJS];

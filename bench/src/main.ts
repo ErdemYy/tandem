@@ -4,6 +4,7 @@
  *   pnpm bench                     the default set
  *   pnpm bench -- --trace=rustcode one trace
  *   pnpm bench -- --full           every trace at full length, however long it takes
+ *   pnpm bench -- --subject=v2     only implementations whose name contains this
  *   pnpm bench -- --json=out.json  also write the raw numbers
  *
  * Every timed run is verified against a plain-string oracle before its time counts. An
@@ -189,6 +190,7 @@ function reportTraces(results: readonly TraceResult[]): string {
 
 function parseArgs(argv: readonly string[]): {
   cases: readonly TraceCase[];
+  subjects: readonly Subject[];
   json: string | null;
 } {
   const only = argv.find((arg) => arg.startsWith('--trace='))?.slice('--trace='.length);
@@ -204,11 +206,24 @@ function parseArgs(argv: readonly string[]): {
   }
   if (full) cases = cases.map((testCase) => ({ ...testCase, patches: Number.MAX_SAFE_INTEGER }));
 
-  return { cases, json };
+  // Needed as soon as the implementations differ by orders of magnitude: at full trace
+  // length v0 takes hours, so a run that includes it is a run nobody waits for.
+  const wanted = argv.find((arg) => arg.startsWith('--subject='))?.slice('--subject='.length);
+  const subjects =
+    wanted === undefined
+      ? SUBJECTS
+      : SUBJECTS.filter((subject) => subject.name.toLowerCase().includes(wanted.toLowerCase()));
+  if (subjects.length === 0) {
+    throw new Error(
+      `no subject matches ${String(wanted)}; known: ${SUBJECTS.map((s) => s.name).join(', ')}`,
+    );
+  }
+
+  return { cases, subjects, json };
 }
 
 async function main(): Promise<void> {
-  const { cases, json } = parseArgs(process.argv.slice(2));
+  const { cases, subjects, json } = parseArgs(process.argv.slice(2));
 
   if ((globalThis as { gc?: () => void }).gc === undefined) {
     process.stderr.write('note: run with --expose-gc for heap numbers\n');
@@ -216,7 +231,7 @@ async function main(): Promise<void> {
 
   const traceResults: TraceResult[] = [];
   for (const testCase of cases) {
-    for (const subject of SUBJECTS) {
+    for (const subject of subjects) {
       process.stderr.write(`${subject.name} on ${testCase.trace}…\n`);
       traceResults.push(await runTraceCase(subject, testCase));
     }
@@ -229,7 +244,7 @@ async function main(): Promise<void> {
   const mergeRows: string[][] = [];
   for (const shape of shapes) {
     for (const size of [1_000, 10_000]) {
-      for (const subject of SUBJECTS) {
+      for (const subject of subjects) {
         process.stderr.write(`${subject.name} merging ${String(size)} ops (${shape})…\n`);
         const timing = runMergeCase(subject, size, shape);
         mergeRows.push([

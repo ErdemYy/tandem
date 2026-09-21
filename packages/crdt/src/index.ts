@@ -17,6 +17,12 @@ export { Doc, STATE_FORMAT_VERSION } from './reference/doc.js';
  * Exported so the benchmarks can measure it; the application still runs on `Doc`.
  */
 export { DocV1 } from './v1/doc.js';
+/**
+ * v2 holds v1's blocks in an order-statistic tree, so index-to-block and
+ * block-to-index are both logarithmic instead of linear. Same algorithm again, and
+ * held to the same differential suite.
+ */
+export { DocV2 } from './v2/doc.js';
 export type {
   ClientId,
   DeleteRange,
