@@ -116,7 +116,16 @@ export default tseslint.config(
   // Config files and plain scripts: no type information available, so keep the
   // untyped rule set rather than pretending otherwise.
   {
-    files: ['*.js', '*.mjs', 'scripts/**/*.mjs', '*.config.ts', 'apps/web/vite.config.ts'],
+    files: [
+      '*.js',
+      '*.mjs',
+      'scripts/**/*.mjs',
+      // The task classifier is a real program that runs on every request, so it is
+      // linted like one rather than hidden behind an ignore.
+      '.claude/hooks/*.mjs',
+      '*.config.ts',
+      'apps/web/vite.config.ts',
+    ],
     // `base` supplies the TypeScript parser without any rules; `disableTypeChecked`
     // switches off the rules that need type information, which is not available here.
     extends: [tseslint.configs.base, tseslint.configs.disableTypeChecked],

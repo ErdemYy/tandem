@@ -19,6 +19,7 @@
     "typecheck": "tsc --build && tsc --noEmit --project apps/web/tsconfig.json && tsc --noEmit --project tsconfig.check.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "routing:test": "node .claude/hooks/classify-task.mjs --self-test",
     "bench": "pnpm --filter @tandem/bench run bench",
     "clean": "tsc --build --clean"
   },

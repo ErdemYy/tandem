@@ -12,6 +12,7 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
 - `pnpm test` unit, property and integration tests (vitest; needs Postgres running)
 - `pnpm test:e2e` Playwright end-to-end tests (needs `pnpm exec playwright install chromium` once)
 - `pnpm lint` / `pnpm typecheck` / `pnpm format` / `pnpm format:check`
+- `pnpm routing:test` self-test for the task classifier in `.claude/hooks/`
 - `pnpm build` build every package
 - `pnpm bench` CRDT benchmarks (`bench/`)
 - `docker compose up -d postgres redis` local backing services
@@ -58,6 +59,31 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
   why first.
 - Performance claims must be backed by a reproducible benchmark in `bench/`.
 - Ask before changing the CRDT algorithm, the wire protocol, or the DB schema after Phase 3.
+
+## Model routing
+
+Every request is classified by `.claude/hooks/classify-task.mjs` (a UserPromptSubmit
+hook) as **BASİT**, **ORTA** or **KARMAŞIK**, and the result arrives as context before
+the reply. State the level and what you chose to do with it, in one line, before starting.
+
+| Level    | Work                                                          | Where it runs                |
+| -------- | ------------------------------------------------------------- | ---------------------------- |
+| BASİT    | typo, rename, wording, styling, a comment, a log line         | `simple-task` agent (Haiku)  |
+| ORTA     | a component, an endpoint, a query, test coverage, a bug fix   | `medium-task` agent (Sonnet) |
+| KARMAŞIK | CRDT, protocol, schema, auth, cluster, refactors, hard debugs | this session, high effort    |
+
+Delegate to the agent **only when the task is self-contained** — when it can be stated in
+full in the prompt you write, and needs nothing from the conversation so far. A subagent
+starts cold, and re-deriving this repository's context costs more than a cheaper model
+saves. When the work depends on what has already been established here, do it in the
+session and keep the effort proportionate to the level instead.
+
+A classification is a default, not an instruction. Override it when the request is
+plainly something else, and say that you did. Never route CRDT, protocol, schema, auth
+or cluster work to a cheaper model, whatever the classifier said.
+
+The session's own model cannot be changed from inside it — the app refuses to let a
+session re-price its own turns. Only the model picker does that.
 
 ## Quality gates (CI must pass)
 
