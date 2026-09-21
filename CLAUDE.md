@@ -9,18 +9,24 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
 
 - `pnpm install` install deps
 - `pnpm dev` run server + web in watch mode
-- `pnpm test` unit + property tests (vitest)
+- `pnpm test` unit, property and integration tests (vitest; needs Postgres running)
 - `pnpm test:e2e` Playwright end-to-end tests (needs `pnpm exec playwright install chromium` once)
 - `pnpm lint` / `pnpm typecheck` / `pnpm format` / `pnpm format:check`
 - `pnpm build` build every package
 - `pnpm bench` CRDT benchmarks (`bench/`)
 - `docker compose up -d postgres redis` local backing services
+- `pnpm --filter @tandem/server db:generate` generate a migration after a schema change
 
 ## Environment
 
 - Windows host, PowerShell is the primary shell. Do not assume POSIX paths or tools.
 - `docker compose` needs Docker Desktop to be running. If the daemon is unreachable,
   ask the user to start it — never report a Docker step as passing when it did not run.
+- From Phase 3, `pnpm test` includes integration tests that need Postgres. They create
+  their own throwaway databases and drop them afterwards; they fail loudly rather than
+  skipping when the database is unreachable.
+- Local configuration lives in `.env` (git-ignored, copied from `.env.example`). The
+  server's dev script reads it.
 - TypeScript is pinned to 6.0.x on purpose: `typescript-eslint` does not support the
   TypeScript 7 native port yet, and typed linting is a CI gate. See ADR-0003.
 - ADR number 0002 is reserved for the CRDT algorithm decision in Phase 1.

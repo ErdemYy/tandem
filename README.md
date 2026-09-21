@@ -4,9 +4,9 @@ A real-time collaborative text editor built on a sequence CRDT written from scra
 no Yjs, no Automerge in the core. Multiple people edit the same document at the same
 time, keep working offline, and every replica converges on the same text.
 
-> **Status: Phase 2 of 7.** Two browsers can now edit the same document live. There
-> are no accounts and nothing is persisted yet — a restart loses every document. The
-> full roadmap is in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
+> **Status: Phase 3 of 7.** Accounts, documents, sharing and persistence are in: a
+> restart no longer loses anything. Offline editing, presence and version history come
+> next. The full roadmap is in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
 
 ## Why this exists
 
@@ -31,7 +31,11 @@ pnpm dev
 ```
 
 `pnpm dev` starts the Fastify server on <http://localhost:3001> and the Vite client on
-<http://localhost:5173>.
+<http://localhost:5173>. Open the client, create an account, and start a document.
+Migrations run automatically when the server starts.
+
+Postgres must be running for `pnpm test` as well: the integration tests create their own
+throwaway databases and drop them afterwards.
 
 ## Commands
 
@@ -73,8 +77,8 @@ browser and on the server. ESLint enforces this, and the rules are covered by CI
 | 0     | Repository skeleton, CI, dev environment              | ✅ done |
 | 1     | CRDT core (v0) plus test and simulator infrastructure | ✅ done |
 | 2     | Protocol, minimal server, editor, first live sync     | ✅ done |
-| 3     | Auth, documents, authorization, Postgres persistence  | next    |
-| 4     | Offline, presence, version history, undo              |         |
+| 3     | Auth, documents, authorization, Postgres persistence  | ✅ done |
+| 4     | Offline, presence, version history, undo              | next    |
 | 5     | Horizontal scaling, observability, deployment         |         |
 | 6     | Performance (v1/v2), benchmarks, load testing         |         |
 | 7     | Hardening, documentation, demo                        |         |

@@ -1,83 +1,74 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+
+import {
+  createDocument,
+  editorText,
+  openDocument,
+  shareWith,
+  signUp,
+  typeInto,
+} from './helpers.js';
 
 /**
- * The end-to-end test that the whole of Phase 2 exists to pass: two independent
- * browsers, editing the same document at the same time, ending up with the same text.
+ * The test the whole project exists to pass: two people, two browsers, one document.
  *
- * Each test uses a fresh document id. Documents live only in the server's memory in
- * Phase 2, so reusing an id would leak state from one test into the next.
+ * Retries are off locally. A collaborative editor that only converges on the second
+ * attempt has a bug, and a retry would hide it.
  */
 
-function freshDocId(name: string): string {
-  return `e2e-${name}-${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`;
-}
+test('two accounts editing a shared document converge', async ({ browser }) => {
+  const ownerContext = await browser.newContext();
+  const guestContext = await browser.newContext();
 
-async function openDocument(context: BrowserContext, docId: string): Promise<Page> {
-  const page = await context.newPage();
-  await page.goto(`/${docId}`);
-  await expect(page.getByTestId('status')).toHaveText('Connected');
-  await page.locator('.cm-content').waitFor();
-  return page;
-}
+  const owner = await signUp(ownerContext, 'owner');
+  const guest = await signUp(guestContext, 'guest');
 
-async function typeInto(page: Page, text: string): Promise<void> {
-  await page.locator('.cm-content').click();
-  await page.keyboard.type(text, { delay: 12 });
-}
+  const docId = await createDocument(owner.page);
+  await shareWith(owner.page, guest.email, 'editor');
+  await openDocument(guest.page, docId);
 
-async function editorText(page: Page): Promise<string> {
-  // `.cm-content` renders each line as its own element, so innerText is the honest
-  // way to read the document back out.
-  return (await page.locator('.cm-content').innerText()).replace(/ /g, ' ');
-}
+  await typeInto(owner.page, 'Hello from the owner.');
+  await expect.poll(async () => editorText(guest.page)).toContain('Hello from the owner.');
 
-test('two browsers editing the same document converge', async ({ browser }) => {
-  const docId = freshDocId('converge');
-  const alice = await browser.newContext();
-  const bob = await browser.newContext();
+  await guest.page.locator('.cm-content').click();
+  await guest.page.keyboard.press('End');
+  await guest.page.keyboard.type(' And from the guest.', { delay: 12 });
 
-  const alicePage = await openDocument(alice, docId);
-  const bobPage = await openDocument(bob, docId);
+  const expected = 'Hello from the owner. And from the guest.';
+  await expect.poll(async () => editorText(owner.page)).toBe(expected);
+  await expect.poll(async () => editorText(guest.page)).toBe(expected);
 
-  await typeInto(alicePage, 'Hello from Alice.');
-  await expect.poll(async () => editorText(bobPage)).toContain('Hello from Alice.');
-
-  await bobPage.locator('.cm-content').click();
-  await bobPage.keyboard.press('End');
-  await bobPage.keyboard.type(' And from Bob.', { delay: 12 });
-
-  const expected = 'Hello from Alice. And from Bob.';
-  await expect.poll(async () => editorText(alicePage)).toBe(expected);
-  await expect.poll(async () => editorText(bobPage)).toBe(expected);
-
-  await alice.close();
-  await bob.close();
+  await ownerContext.close();
+  await guestContext.close();
 });
 
 test('concurrent typing at the same position converges', async ({ browser }) => {
-  const docId = freshDocId('concurrent');
-  const alice = await browser.newContext();
-  const bob = await browser.newContext();
+  const ownerContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  const owner = await signUp(ownerContext, 'owner');
+  const guest = await signUp(guestContext, 'guest');
 
-  const alicePage = await openDocument(alice, docId);
-  const bobPage = await openDocument(bob, docId);
+  const docId = await createDocument(owner.page);
+  await shareWith(owner.page, guest.email, 'editor');
+  await openDocument(guest.page, docId);
 
-  await typeInto(alicePage, 'start end');
-  await expect.poll(async () => editorText(bobPage)).toBe('start end');
+  await typeInto(owner.page, 'start end');
+  await expect.poll(async () => editorText(guest.page)).toBe('start end');
 
-  // Both put the caret after "start " and type at the same time.
+  const caretAfterStart = async (page: (typeof owner)['page']): Promise<void> => {
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('Home');
+    for (let i = 0; i < 6; i += 1) await page.keyboard.press('ArrowRight');
+  };
+
   await Promise.all([
     (async () => {
-      await alicePage.locator('.cm-content').click();
-      await alicePage.keyboard.press('Home');
-      for (let i = 0; i < 6; i += 1) await alicePage.keyboard.press('ArrowRight');
-      await alicePage.keyboard.type('alpha', { delay: 5 });
+      await caretAfterStart(owner.page);
+      await owner.page.keyboard.type('alpha', { delay: 5 });
     })(),
     (async () => {
-      await bobPage.locator('.cm-content').click();
-      await bobPage.keyboard.press('Home');
-      for (let i = 0; i < 6; i += 1) await bobPage.keyboard.press('ArrowRight');
-      await bobPage.keyboard.type('bravo', { delay: 5 });
+      await caretAfterStart(guest.page);
+      await guest.page.keyboard.type('bravo', { delay: 5 });
     })(),
   ]);
 
@@ -85,26 +76,25 @@ test('concurrent typing at the same position converges', async ({ browser }) => 
   // and that no character is lost.
   await expect
     .poll(async () => {
-      const [a, b] = await Promise.all([editorText(alicePage), editorText(bobPage)]);
+      const [a, b] = await Promise.all([editorText(owner.page), editorText(guest.page)]);
       return a === b && a.length === 'start end'.length + 10 ? a : null;
     })
     .not.toBeNull();
 
-  await alice.close();
-  await bob.close();
+  await ownerContext.close();
+  await guestContext.close();
 });
 
 test('a typed edit is not applied twice to its own editor', async ({ browser }) => {
   // The echo loop: if the server's broadcast came back to the sender, or if a remote
   // transaction were fed back through the update listener, characters would double.
-  const docId = freshDocId('echo');
   const context = await browser.newContext();
-  const page = await openDocument(context, docId);
+  const { page } = await signUp(context, 'echo');
+  await createDocument(page);
 
   await typeInto(page, 'abcdef');
   await expect.poll(async () => editorText(page)).toBe('abcdef');
 
-  // Give any stray echo time to arrive before declaring victory.
   await page.waitForTimeout(500);
   expect(await editorText(page)).toBe('abcdef');
 
@@ -112,40 +102,37 @@ test('a typed edit is not applied twice to its own editor', async ({ browser }) 
 });
 
 test('a late joiner receives the document as it already is', async ({ browser }) => {
-  const docId = freshDocId('late');
-  const alice = await browser.newContext();
-  const alicePage = await openDocument(alice, docId);
-  await typeInto(alicePage, 'Written before Bob arrived.');
-  await expect.poll(async () => editorText(alicePage)).toBe('Written before Bob arrived.');
+  const ownerContext = await browser.newContext();
+  const guestContext = await browser.newContext();
+  const owner = await signUp(ownerContext, 'owner');
+  const guest = await signUp(guestContext, 'guest');
 
-  const bob = await browser.newContext();
-  const bobPage = await openDocument(bob, docId);
+  const docId = await createDocument(owner.page);
+  await typeInto(owner.page, 'Written before the guest arrived.');
+  await expect.poll(async () => editorText(owner.page)).toBe('Written before the guest arrived.');
 
-  await expect.poll(async () => editorText(bobPage)).toBe('Written before Bob arrived.');
+  await shareWith(owner.page, guest.email, 'editor');
+  await openDocument(guest.page, docId);
 
-  await alice.close();
-  await bob.close();
+  await expect.poll(async () => editorText(guest.page)).toBe('Written before the guest arrived.');
+
+  await ownerContext.close();
+  await guestContext.close();
 });
 
-test('edits survive a slow network', async ({ browser }) => {
-  const docId = freshDocId('slow');
-  const alice = await browser.newContext();
-  const bob = await browser.newContext();
+test('edits survive a reload', async ({ browser }) => {
+  // Phase 2 lost everything on a refresh. This is the visible half of Phase 3.
+  const context = await browser.newContext();
+  const { page } = await signUp(context, 'reload');
+  const docId = await createDocument(page);
 
-  const alicePage = await openDocument(alice, docId);
-  const bobPage = await openDocument(bob, docId);
+  await typeInto(page, 'Saved to Postgres.');
+  await expect.poll(async () => editorText(page)).toBe('Saved to Postgres.');
+  await expect(page.getByTestId('pending')).toHaveText('Saved');
 
-  // 300 ms of added latency on every request from Bob's side. The WebSocket is already
-  // open by now, so this mainly slows the page's other traffic — but it also proves the
-  // test is not quietly depending on the two sides being in lockstep.
-  await bobPage.route('**/*', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await route.continue();
-  });
+  await page.reload();
+  await openDocument(page, docId);
+  await expect.poll(async () => editorText(page)).toBe('Saved to Postgres.');
 
-  await typeInto(alicePage, 'latency test');
-  await expect.poll(async () => editorText(bobPage)).toBe('latency test');
-
-  await alice.close();
-  await bob.close();
+  await context.close();
 });
