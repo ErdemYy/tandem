@@ -23,7 +23,7 @@ export { DocV1 } from './v1/doc.js';
  * block-to-index are both logarithmic instead of linear. Same algorithm again, and
  * held to the same differential suite.
  */
-export { DocV2 } from './v2/doc.js';
+export { CollectedOriginError, DocV2 } from './v2/doc.js';
 
 /**
  * The implementation the application actually runs on.

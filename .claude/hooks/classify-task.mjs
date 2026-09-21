@@ -25,6 +25,9 @@ const COMPLEX = [
   /\bauth(entication|orization)?\b|kimlik doğrulama|yetkilendirme/i,
   /\bşema\b|\bschema\b|\bmigration\b|migrasyon/i,
   /\bcrdt\b|\brga\b|\blamport\b|convergen(ce|t)|yakınsa/i,
+  // Domain vocabulary that is load-bearing here and was missing: a request about
+  // tombstones or causal stability is never a small change, whatever else it says.
+  /tombstone|mezar ?taş|garbage collect|\bgc\b|causal stab|nedensel kararl/i,
   /\bprotocol\b|protokol|wire format/i,
   /race condition|yarış durumu|\bdeadlock\b|concurren(cy|t)/i,
   /\bcluster\b|\bküme\b|anti-?entropy|distributed|dağıtık/i,
@@ -152,6 +155,8 @@ const CASES = [
   ['phase 6 ya geç', 'complex'],
   ['wire protokolünde yarış durumu var, bak', 'complex'],
   ['kümedeki anti-entropy davranışını değiştir', 'complex'],
+  ['tombstone GC ye geç', 'complex'],
+  ['mezar taşlarını toplayalım', 'complex'],
   ['teşekkürler', 'medium'],
 ];
 

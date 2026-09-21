@@ -34,6 +34,26 @@ import { OrderStatisticTree, type TreeNode, type Weighted } from './order-statis
  * differential tests hold v2 to v0's output exactly as they hold v1.
  */
 
+/**
+ * Thrown when an operation depends on a character that has been collected.
+ *
+ * It is a distinct error rather than a returned null because there is nothing sensible
+ * to do with it locally. The operation was created by a replica whose knowledge of the
+ * document predates a collection, so its position cannot be recovered — the ordering
+ * information it needs is exactly what collection threw away. The replica that sent it
+ * has to reconcile at the level of text instead, which is what `CollectedOriginError`
+ * tells the server to ask for.
+ */
+export class CollectedOriginError extends Error {
+  readonly origin: OpId;
+
+  constructor(origin: OpId) {
+    super(`origin ${origin.client}:${String(origin.seq)} has been collected`);
+    this.name = 'CollectedOriginError';
+    this.origin = origin;
+  }
+}
+
 interface Block extends Weighted {
   readonly client: ClientId;
   startSeq: number;
@@ -104,6 +124,19 @@ export class DocV2 {
   #pending: InsertOp[] = [];
   #tombstones = 0;
 
+  /**
+   * The frontier collection has run up to, per replica.
+   *
+   * Enough to tell the two reasons an origin can be missing apart, which matters
+   * because they call for opposite responses: below this line a missing character was
+   * collected and never coming back, above it the character has simply not arrived yet
+   * and the operation should wait. Everything still alive below the line is present, so
+   * the test is exact rather than a heuristic.
+   */
+  #collectedBelow: VersionVector = {};
+  /** Elements collected so far. Reported, because the point of collecting is a number. */
+  #collected = 0;
+
   constructor(clientId: ClientId) {
     this.clientId = clientId;
   }
@@ -120,6 +153,27 @@ export class DocV2 {
 
   get deletedCount(): number {
     return this.#tombstones;
+  }
+
+  /**
+   * Blocks currently held, live and tombstoned together.
+   *
+   * The number that actually describes this implementation's cost: a run of a thousand
+   * consecutive characters is one block, so memory tracks blocks rather than elements.
+   * Exposed because the server publishes it and because tombstone collection has to be
+   * measured against it rather than against the element count.
+   */
+  get blockCount(): number {
+    return this.#tree.size;
+  }
+
+  /** Of those, how many hold nothing visible. */
+  get tombstoneBlockCount(): number {
+    let count = 0;
+    for (const block of this.#tree.values()) {
+      if (block.deleted) count += 1;
+    }
+    return count;
   }
 
   toString(): string {
@@ -287,7 +341,13 @@ export class DocV2 {
     const origin: OpId | null =
       skip === 0 ? op.origin : { client: op.id.client, seq: op.id.seq + skip - 1 };
 
-    if (origin !== null && this.#locate(origin) === null) return false;
+    if (origin !== null && this.#locate(origin) === null) {
+      // Waiting is the right answer for a dependency that has not arrived. It is the
+      // wrong answer for one that never will: the operation would sit in the pending
+      // buffer for ever, counted by a metric nobody would connect to the cause.
+      if (this.#wasCollected(origin)) throw new CollectedOriginError(origin);
+      return false;
+    }
 
     this.#integrateRun(
       op.id.client,
@@ -322,7 +382,10 @@ export class DocV2 {
     } else {
       const located = this.#locate(origin);
       if (located === null) {
-        throw new Error(`origin ${key(origin)} is missing: #integrateRun before its dependency`);
+        if (this.#wasCollected(origin)) throw new CollectedOriginError(origin);
+        throw new Error(
+          `origin ${key(origin)} is missing: #integrateRun ran before its dependency`,
+        );
       }
       const { block, offset } = located;
       const node = block.node!;
@@ -422,6 +485,82 @@ export class DocV2 {
     this.#unregister(block);
     this.#tree.remove(node);
     OrderStatisticTree.refreshFrom(before);
+  }
+
+  // ------------------------------------------------------------- collecting
+
+  /**
+   * Discards tombstoned blocks that every replica is known to have deleted.
+   *
+   * `stable` is a version vector describing what *every* replica has. A block is
+   * collectable when it is entirely tombstoned and every id in it is strictly below
+   * that frontier — at which point no replica can ever produce a new operation with one
+   * of those ids as an origin, because the characters are invisible everywhere and an
+   * origin is always a visible character.
+   *
+   * "Ever produce a *new* operation" is the careful part. An operation created *before*
+   * a replica learned of the deletion can still arrive afterwards, from a replica that
+   * was offline while the delete happened. That is what the redirect index is for, and
+   * it is the reason this is safe to run at all rather than only safe in theory.
+   *
+   * Returns what it freed, because a collector that cannot report its effect is
+   * indistinguishable from one that does nothing.
+   */
+  collect(stable: VersionVector): { blocks: number; elements: number } {
+    const doomed: TreeNode<Block>[] = [];
+
+    for (const node of this.#tree.nodes()) {
+      const block = node.value;
+      if (!block.deleted) continue;
+      const last = block.startSeq + block.value.length - 1;
+      if ((stable[block.client] ?? 0) <= last) continue;
+      doomed.push(node);
+    }
+
+    let elements = 0;
+    for (const node of doomed) {
+      const block = node.value;
+      this.#unregister(block);
+      this.#tree.remove(node);
+
+      // The delete record goes with the character. Nothing can ask whether a collected
+      // element is deleted, because the element is gone and no operation may reference
+      // it; and the delete does not need re-sending, because the frontier says every
+      // replica already has it. Left behind, this set is the larger half of what a
+      // tombstone actually costs — one string key per deleted character, which on the
+      // rustcode trace is 457,313 of them.
+      for (let k = 0; k < block.value.length; k += 1) {
+        this.#deleted.delete(key({ client: block.client, seq: block.startSeq + k }));
+      }
+
+      elements += block.value.length;
+      this.#tombstones -= block.value.length;
+      this.#collected += block.value.length;
+    }
+
+    for (const [client, seq] of Object.entries(stable)) {
+      this.#collectedBelow[client] = Math.max(this.#collectedBelow[client] ?? 0, seq);
+    }
+
+    return { blocks: doomed.length, elements };
+  }
+
+  /** Elements collected over this replica's lifetime. */
+  get collectedCount(): number {
+    return this.#collected;
+  }
+
+  /**
+   * Whether a missing origin is missing because it was collected.
+   *
+   * The two reasons call for opposite responses. Above the collection frontier the
+   * character has simply not arrived and the operation waits. Below it, everything still
+   * alive is present, so a character that is absent was collected — and the operation
+   * can never be placed, because the ordering information it needs is exactly what
+   * collection discarded.
+   */
+  #wasCollected(id: OpId): boolean {
+    return id.seq < (this.#collectedBelow[id.client] ?? 0);
   }
 
   // ------------------------------------------------------------- block management
