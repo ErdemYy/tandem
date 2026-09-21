@@ -1,0 +1,126 @@
+{
+  "traces": [
+    {
+      "trace": "sveltecomponent",
+      "patches": 19749,
+      "subject": "Tandem v0",
+      "timing": {
+        "medianMs": 4066.1583,
+        "minMs": 3608.4145,
+        "maxMs": 4329.1999,
+        "runs": 3
+      },
+      "encodedBytes": 706896,
+      "retainedHeap": 22374664,
+      "finalLength": 18451
+    },
+    {
+      "trace": "sveltecomponent",
+      "patches": 19749,
+      "subject": "Yjs",
+      "timing": {
+        "medianMs": 75.2876,
+        "minMs": 72.7936,
+        "maxMs": 87.6115,
+        "runs": 3
+      },
+      "encodedBytes": 98060,
+      "retainedHeap": 1332240,
+      "finalLength": 18451
+    },
+    {
+      "trace": "rustcode",
+      "patches": 20000,
+      "subject": "Tandem v0",
+      "timing": {
+        "medianMs": 8062.6723,
+        "minMs": 7724.3415,
+        "maxMs": 9303.2172,
+        "runs": 3
+      },
+      "encodedBytes": 673315,
+      "retainedHeap": 21688792,
+      "finalLength": 60187
+    },
+    {
+      "trace": "rustcode",
+      "patches": 20000,
+      "subject": "Yjs",
+      "timing": {
+        "medianMs": 62.8159,
+        "minMs": 62.4209,
+        "maxMs": 65.7149,
+        "runs": 3
+      },
+      "encodedBytes": 148585,
+      "retainedHeap": 1403536,
+      "finalLength": 60187
+    },
+    {
+      "trace": "seph-blog1",
+      "patches": 20000,
+      "subject": "Tandem v0",
+      "timing": {
+        "medianMs": 1294.7483,
+        "minMs": 1283.7348,
+        "maxMs": 1307.6904,
+        "runs": 3
+      },
+      "encodedBytes": 262265,
+      "retainedHeap": 5732488,
+      "finalLength": 17497
+    },
+    {
+      "trace": "seph-blog1",
+      "patches": 20000,
+      "subject": "Yjs",
+      "timing": {
+        "medianMs": 58.7888,
+        "minMs": 58.1045,
+        "maxMs": 69.065,
+        "runs": 3
+      },
+      "encodedBytes": 52249,
+      "retainedHeap": 620112,
+      "finalLength": 17497
+    },
+    {
+      "trace": "automerge-paper",
+      "patches": 20000,
+      "subject": "Tandem v0",
+      "timing": {
+        "medianMs": 692.4012,
+        "minMs": 683.1898,
+        "maxMs": 699.4955,
+        "runs": 3
+      },
+      "encodedBytes": 126714,
+      "retainedHeap": 3595968,
+      "finalLength": 14302
+    },
+    {
+      "trace": "automerge-paper",
+      "patches": 20000,
+      "subject": "Yjs",
+      "timing": {
+        "medianMs": 59.9185,
+        "minMs": 58.072,
+        "maxMs": 60.1077,
+        "runs": 3
+      },
+      "encodedBytes": 31699,
+      "retainedHeap": 352128,
+      "finalLength": 14302
+    }
+  ],
+  "merges": [
+    ["same-position", "1000", "Tandem v0", "11 ms", "88k/s"],
+    ["same-position", "1000", "Yjs", "64 ms", "16k/s"],
+    ["same-position", "10000", "Tandem v0", "945 ms", "11k/s"],
+    ["same-position", "10000", "Yjs", "8548 ms", "1k/s"],
+    ["separate-regions", "1000", "Tandem v0", "3 ms", "328k/s"],
+    ["separate-regions", "1000", "Yjs", "0.03 ms", "32.4M/s"],
+    ["separate-regions", "10000", "Tandem v0", "292 ms", "34k/s"],
+    ["separate-regions", "10000", "Yjs", "0.03 ms", "309.6M/s"]
+  ]
+}

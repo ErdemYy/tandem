@@ -3,8 +3,14 @@
   "compilerOptions": {
     "rootDir": "./src",
     "outDir": "./dist",
-    "types": ["node"]
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true
   },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "../packages/crdt" }]
+  "references": [
+    {
+      "path": "../packages/crdt"
+    }
+  ]
 }

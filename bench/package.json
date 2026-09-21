@@ -5,13 +5,14 @@
   "type": "module",
   "description": "CRDT benchmarks, including the comparison against Yjs.",
   "scripts": {
-    "bench": "node src/main.ts",
+    "bench": "node --expose-gc src/main.ts",
     "build": "tsc --build"
   },
   "dependencies": {
     "@tandem/crdt": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^26.6.2"
+    "@types/node": "^26.6.2",
+    "yjs": "^13.6.32"
   }
 }

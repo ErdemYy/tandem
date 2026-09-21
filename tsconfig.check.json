@@ -6,6 +6,10 @@
     "declaration": false,
     "declarationMap": false,
     "noEmit": true,
+    // For bench/, which Node executes as TypeScript directly and so must import with
+    // .ts extensions. The per-package build configs still emit, and still reject a .ts
+    // extension anywhere they compile, so nothing that ships is loosened by this.
+    "allowImportingTsExtensions": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "module": "ESNext",
