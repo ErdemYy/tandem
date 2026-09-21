@@ -162,6 +162,10 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
             doc: doc.toString(),
             extensions: [
               lineNumbers(),
+              // CodeMirror's editable element is a bare contenteditable div, which a
+              // screen reader announces as an unnamed text field. This is the only way
+              // to name it, because the element is created by the view rather than by us.
+              EditorView.contentAttributes.of({ 'aria-label': 'Document text' }),
               history(),
               keymap.of([...defaultKeymap, ...historyKeymap]),
               markdown(),
@@ -273,6 +277,9 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
           className="title-input"
           value={title}
           placeholder="Untitled"
+          // A placeholder is not a label: it disappears the moment there is a title, and
+          // a screen reader then announces an unnamed text field in the toolbar.
+          aria-label="Document title"
           data-testid="title"
           readOnly={!canEdit}
           onChange={(event) => setTitle(event.target.value)}
@@ -281,7 +288,12 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
           }}
         />
 
-        <div className="meta">
+        {/*
+          Announced when it changes, politely. Losing the connection is the one thing
+          here a person needs to be told about without looking, and "Offline" appearing
+          silently in a corner tells only the people who can see the corner.
+        */}
+        <div className="meta" aria-live="polite">
           {peerCount > 0 && (
             <span data-testid="peers">
               {peerCount} other{peerCount === 1 ? '' : 's'}

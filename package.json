@@ -21,11 +21,13 @@
     "format:check": "prettier --check .",
     "routing:test": "node .claude/hooks/classify-task.mjs --self-test",
     "bench": "pnpm --filter @tandem/bench run bench",
+    "demo:seed": "node scripts/seed-demo.mjs",
     "clean": "tsc --build --clean"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.63.0",
+    "@tandem/crdt": "workspace:*",
     "@types/node": "^26.6.2",
     "@vitest/coverage-v8": "^5.0.1",
     "eslint": "^10.11.0",

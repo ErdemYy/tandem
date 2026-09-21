@@ -172,6 +172,9 @@ importers:
       '@playwright/test':
         specifier: ^1.63.0
         version: 1.63.0
+      '@tandem/crdt':
+        specifier: workspace:*
+        version: link:packages/crdt
       '@types/node':
         specifier: ^26.6.2
         version: 26.6.2

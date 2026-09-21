@@ -1,0 +1,40 @@
+version: 2
+
+# Weekly rather than daily, and grouped rather than one pull request per package.
+# A dependency bot that opens fifteen pull requests every morning gets muted, and a muted
+# bot is worse than none — the security updates arrive in the same stream nobody reads.
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Patch and minor updates travel together: CI runs the full suite against them, so
+      # reviewing them one at a time buys nothing.
+      routine:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    ignore:
+      # Pinned on purpose. typescript-eslint does not support the TypeScript 7 native
+      # port yet, and typed linting is a CI gate — see ADR-0003. A major bump here breaks
+      # the build rather than improving it, and it will be done deliberately.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories:
+      - /deploy/docker
+    schedule:
+      interval: weekly
+      day: monday

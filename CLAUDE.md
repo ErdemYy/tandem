@@ -13,6 +13,8 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
 - `pnpm test:e2e` Playwright end-to-end tests (needs `pnpm exec playwright install chromium` once)
 - `pnpm lint` / `pnpm typecheck` / `pnpm format` / `pnpm format:check`
 - `pnpm routing:test` self-test for the task classifier in `.claude/hooks/`
+- `pnpm demo:seed` creates a demo account and a document with content, over the real
+  WebSocket (`BASE_URL=http://localhost` for the compose stack)
 - `pnpm build` build every package
 - `pnpm bench` CRDT benchmarks against Yjs on real editing traces (`bench/`). Traces are
   downloaded on first use into `bench/traces/`, which is git-ignored.
