@@ -37,9 +37,25 @@ export interface SyncClientOptions {
   readonly url: string;
   readonly docId: string;
   readonly doc: Doc;
+  /**
+   * Fetches a WebSocket ticket.
+   *
+   * Called on every connection attempt rather than once: a ticket is single-use and
+   * expires in thirty seconds, so a cached one would fail exactly when it is needed —
+   * on a reconnection after a long outage.
+   */
+  readonly getTicket: () => Promise<string>;
   /** Remote changes, ready for the editor. */
   readonly onPatches: (patches: Patch[]) => void;
   readonly onStatus: (status: ConnectionStatus) => void;
+  /**
+   * How many messages are sent but not yet acknowledged.
+   *
+   * Reported as an event rather than read on demand: an ack arrives without anything
+   * else happening, so a caller that only sampled the count after its own actions
+   * would show a "saving…" indicator that never clears.
+   */
+  readonly onPending?: (count: number) => void;
   readonly onRole?: (role: Role) => void;
   readonly onError?: (code: string, message: string) => void;
   /** Injected in tests. Defaults to a real WebSocket. */
@@ -61,6 +77,8 @@ export class SyncClient {
   #attempt = 0;
   #retryHandle: TimerHandle = null;
   #stopped = false;
+  /** True between asking for a ticket and opening the socket. */
+  #connecting = false;
 
   constructor(options: SyncClientOptions) {
     this.#options = options;
@@ -76,9 +94,29 @@ export class SyncClient {
   }
 
   connect(): void {
-    if (this.#stopped || this.#socket !== null) return;
+    if (this.#stopped || this.#socket !== null || this.#connecting) return;
+    this.#connecting = true;
     this.#setStatus('connecting');
 
+    void this.#options
+      .getTicket()
+      .then((ticket) => {
+        this.#connecting = false;
+        if (this.#stopped || this.#socket !== null) return;
+        this.#openWith(ticket);
+      })
+      .catch((error: unknown) => {
+        this.#connecting = false;
+        // No ticket means no access — the session may have expired, or the document may
+        // have been unshared. Retrying with backoff is right either way: the page cannot
+        // tell the difference, and the next attempt will say so.
+        this.#options.onError?.('no_ticket', error instanceof Error ? error.message : 'no ticket');
+        this.#setStatus('offline');
+        this.#scheduleRetry();
+      });
+  }
+
+  #openWith(ticket: string): void {
     const socket = this.#openSocket(this.#options.url);
     this.#socket = socket;
 
@@ -92,6 +130,7 @@ export class SyncClient {
         // The server answers with exactly what this replica is missing. After a
         // reconnection that is a much smaller message than the whole document.
         sv: this.#options.doc.versionVector(),
+        ticket,
       });
     };
 
@@ -101,7 +140,9 @@ export class SyncClient {
 
     socket.onclose = () => {
       this.#socket = null;
-      this.#unacknowledged = 0;
+      // Nothing is in flight on a closed socket. The edits themselves are not lost —
+      // they are in the document, and the handshake sends them again on reconnection.
+      this.#setUnacknowledged(0);
       this.#setStatus('offline');
       this.#scheduleRetry();
     };
@@ -117,7 +158,7 @@ export class SyncClient {
     if (update.inserts.length === 0 && update.deletes.length === 0) return;
     if (this.#socket === null || this.#status !== 'synced') return;
 
-    this.#unacknowledged += 1;
+    this.#setUnacknowledged(this.#unacknowledged + 1);
     this.#send({ t: 'update', mid: this.#nextMid, update });
     this.#nextMid += 1;
   }
@@ -163,7 +204,7 @@ export class SyncClient {
         return;
 
       case 'ack':
-        this.#unacknowledged = Math.max(0, this.#unacknowledged - 1);
+        this.#setUnacknowledged(Math.max(0, this.#unacknowledged - 1));
         return;
 
       case 'error':
@@ -178,6 +219,12 @@ export class SyncClient {
 
   #send(message: ClientMessage): void {
     this.#socket?.send(encodeClientMessage(message));
+  }
+
+  #setUnacknowledged(count: number): void {
+    if (this.#unacknowledged === count) return;
+    this.#unacknowledged = count;
+    this.#options.onPending?.(count);
   }
 
   #setStatus(status: ConnectionStatus): void {

@@ -1,6 +1,12 @@
 import type { Doc, Patch, Update } from '@tandem/crdt';
-import { Annotation, EditorState, Transaction, type Extension } from '@codemirror/state';
-import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
+import {
+  Annotation,
+  Compartment,
+  EditorState,
+  Transaction,
+  type Extension,
+} from '@codemirror/state';
+import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 
 import { applyChangeSet, patchesToChanges } from './changes.js';
 
@@ -30,6 +36,14 @@ export interface CollabOptions {
   readonly onLocalUpdate: (update: Update) => void;
 }
 
+/**
+ * Holds the editable/read-only setting so it can be changed after the fact.
+ *
+ * The role is not known when the editor is created — it arrives with the `sync` that
+ * answers the handshake — so this has to be reconfigurable rather than fixed.
+ */
+const editableCompartment = new Compartment();
+
 export function collab({ doc, onLocalUpdate }: CollabOptions): Extension {
   return [
     ViewPlugin.define(() => ({
@@ -40,10 +54,24 @@ export function collab({ doc, onLocalUpdate }: CollabOptions): Extension {
         }
       },
     })),
-    // A read-only guard would go here in Phase 3, when a viewer role exists. The server
-    // rejects a viewer's updates regardless: hiding the editor client-side is a
-    // convenience, never the enforcement.
+    editableCompartment.of([]),
   ];
+}
+
+/**
+ * Makes the editor read-only.
+ *
+ * This is a courtesy, not the enforcement: the server rejects a viewer's updates and
+ * closes the connection, because the socket is reachable without the UI. Without this,
+ * a viewer who typed would simply be disconnected, which is a poor way to learn that
+ * you have read-only access.
+ */
+export function setEditable(view: EditorView, editable: boolean): void {
+  view.dispatch({
+    effects: editableCompartment.reconfigure(
+      editable ? [] : [EditorState.readOnly.of(true), EditorView.editable.of(false)],
+    ),
+  });
 }
 
 /**

@@ -57,7 +57,13 @@ interface Harness {
   readonly patches: Patch[];
   readonly statuses: ConnectionStatus[];
   readonly timers: (() => void)[];
+  readonly ticketRequests: number[];
+  readonly pendingCounts: number[];
   socket(): FakeSocket;
+  /** Connects and waits for the ticket fetch, which is a promise even in the fake. */
+  connect(): Promise<FakeSocket>;
+  /** Lets a pending ticket fetch settle — a retry opens its socket asynchronously. */
+  tick(): Promise<void>;
 }
 
 function harness(clientId = 'alice'): Harness {
@@ -66,13 +72,20 @@ function harness(clientId = 'alice'): Harness {
   const patches: Patch[] = [];
   const statuses: ConnectionStatus[] = [];
   const timers: (() => void)[] = [];
+  const ticketRequests: number[] = [];
+  const pendingCounts: number[] = [];
 
   const client = new SyncClient({
     url: 'ws://test/ws',
     docId: 'doc-1',
     doc,
+    getTicket: () => {
+      ticketRequests.push(Date.now());
+      return Promise.resolve('a-ticket-long-enough-to-pass');
+    },
     onPatches: (batch) => patches.push(...batch),
     onStatus: (status) => statuses.push(status),
+    onPending: (count) => pendingCounts.push(count),
     openSocket: () => {
       const socket = new FakeSocket();
       sockets.push(socket);
@@ -87,6 +100,19 @@ function harness(clientId = 'alice'): Harness {
     },
   });
 
+  // The ticket is fetched before the socket opens, so a connection attempt needs a
+  // couple of microtask turns before the socket exists.
+  const tick = async (): Promise<void> => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  const socket = (): FakeSocket => {
+    const last = sockets[sockets.length - 1];
+    if (last === undefined) throw new Error('no socket has been opened');
+    return last;
+  };
+
   return {
     doc,
     client,
@@ -94,20 +120,23 @@ function harness(clientId = 'alice'): Harness {
     patches,
     statuses,
     timers,
-    socket: () => {
-      const last = sockets[sockets.length - 1];
-      if (last === undefined) throw new Error('no socket has been opened');
-      return last;
+    ticketRequests,
+    pendingCounts,
+    socket,
+    connect: async () => {
+      client.connect();
+      await tick();
+      return socket();
     },
+    tick,
   };
 }
 
 describe('handshake', () => {
-  it('sends join with its own version vector when the socket opens', () => {
+  it('sends join with its own version vector when the socket opens', async () => {
     const h = harness();
     h.doc.insert(0, 'local work');
-    h.client.connect();
-    h.socket().open();
+    (await h.connect()).open();
 
     const join = h.socket().ofType('join')[0];
     expect(join).toMatchObject({ v: PROTOCOL_VERSION, docId: 'doc-1', clientId: 'alice' });
@@ -115,10 +144,9 @@ describe('handshake', () => {
     expect(join?.sv).toEqual({ alice: 10 });
   });
 
-  it('applies the sync payload and reports the patches to the editor', () => {
+  it('applies the sync payload and reports the patches to the editor', async () => {
     const h = harness();
-    h.client.connect();
-    h.socket().open();
+    (await h.connect()).open();
 
     const server = new Doc('server');
     h.socket().deliver({
@@ -134,13 +162,12 @@ describe('handshake', () => {
     expect(h.client.status).toBe('synced');
   });
 
-  it('sends the server whatever it is missing, as part of the same handshake', () => {
+  it('sends the server whatever it is missing, as part of the same handshake', async () => {
     // This is the offline story: work done while disconnected goes back up here, with
     // no separate code path to get wrong.
     const h = harness();
     h.doc.insert(0, 'written while offline');
-    h.client.connect();
-    h.socket().open();
+    (await h.connect()).open();
 
     const server = new Doc('server');
     h.socket().deliver({
@@ -158,11 +185,10 @@ describe('handshake', () => {
     expect(replica.toString()).toBe('written while offline');
   });
 
-  it('does not send edits before it has synced', () => {
+  it('does not send edits before it has synced', async () => {
     // Sending before the handshake would race the server's view of what we have.
     const h = harness();
-    h.client.connect();
-    h.socket().open();
+    (await h.connect()).open();
 
     h.client.send(h.doc.insert(0, 'too early'));
     expect(h.socket().ofType('update')).toHaveLength(0);
@@ -170,10 +196,9 @@ describe('handshake', () => {
 });
 
 describe('editing', () => {
-  function synced(): Harness {
+  async function synced(): Promise<Harness> {
     const h = harness();
-    h.client.connect();
-    h.socket().open();
+    (await h.connect()).open();
     h.socket().deliver({
       t: 'sync',
       v: PROTOCOL_VERSION,
@@ -184,8 +209,8 @@ describe('editing', () => {
     return h;
   }
 
-  it('sends local updates with increasing message numbers', () => {
-    const h = synced();
+  it('sends local updates with increasing message numbers', async () => {
+    const h = await synced();
     h.client.send(h.doc.insert(0, 'a'));
     h.client.send(h.doc.insert(1, 'b'));
 
@@ -197,8 +222,8 @@ describe('editing', () => {
     ).toEqual([0, 1]);
   });
 
-  it('counts unacknowledged messages and clears them on ack', () => {
-    const h = synced();
+  it('counts unacknowledged messages and clears them on ack', async () => {
+    const h = await synced();
     h.client.send(h.doc.insert(0, 'a'));
     expect(h.client.unacknowledged).toBe(1);
 
@@ -206,14 +231,39 @@ describe('editing', () => {
     expect(h.client.unacknowledged).toBe(0);
   });
 
-  it('ignores an update that carries nothing', () => {
-    const h = synced();
+  it('reports the unacknowledged count as it changes, including on ack', async () => {
+    // An ack arrives without anything else happening. A caller that only sampled the
+    // count after its own actions would show a "saving…" indicator that never cleared —
+    // which is exactly what the end-to-end suite caught.
+    const h = await synced();
+    h.client.send(h.doc.insert(0, 'a'));
+    h.client.send(h.doc.insert(1, 'b'));
+    expect(h.pendingCounts).toEqual([1, 2]);
+
+    h.socket().deliver({ t: 'ack', mid: 0 });
+    h.socket().deliver({ t: 'ack', mid: 1 });
+    expect(h.pendingCounts).toEqual([1, 2, 1, 0]);
+  });
+
+  it('clears the count when the socket drops, because nothing is in flight', async () => {
+    const h = await synced();
+    h.client.send(h.doc.insert(0, 'a'));
+    h.socket().close();
+
+    expect(h.pendingCounts.at(-1)).toBe(0);
+    // The edit itself is not lost: it is in the document, and the handshake sends it
+    // again on reconnection.
+    expect(h.doc.toString()).toBe('a');
+  });
+
+  it('ignores an update that carries nothing', async () => {
+    const h = await synced();
     h.client.send({ inserts: [], deletes: [] });
     expect(h.socket().ofType('update')).toHaveLength(0);
   });
 
-  it('applies a remote update and reports it as patches', () => {
-    const h = synced();
+  it('applies a remote update and reports it as patches', async () => {
+    const h = await synced();
     const peer = new Doc('bob');
     h.socket().deliver({ t: 'update', update: peer.insert(0, 'hi') });
 
@@ -223,10 +273,9 @@ describe('editing', () => {
 });
 
 describe('reconnection', () => {
-  it('goes offline and schedules a retry when the socket closes', () => {
+  it('goes offline and schedules a retry when the socket closes', async () => {
     const h = harness();
-    h.client.connect();
-    h.socket().open();
+    (await h.connect()).open();
     h.socket().deliver({
       t: 'sync',
       v: PROTOCOL_VERSION,
@@ -240,14 +289,14 @@ describe('reconnection', () => {
     expect(h.timers).toHaveLength(1);
 
     h.timers[0]?.();
+    await h.tick();
     expect(h.sockets).toHaveLength(2);
     expect(h.client.status).toBe('connecting');
   });
 
-  it('catches up through the handshake rather than replaying a queue', () => {
+  it('catches up through the handshake rather than replaying a queue', async () => {
     const h = harness();
-    h.client.connect();
-    h.socket().open();
+    (await h.connect()).open();
     h.socket().deliver({
       t: 'sync',
       v: PROTOCOL_VERSION,
@@ -261,6 +310,7 @@ describe('reconnection', () => {
     // While offline the user keeps typing; nothing can be sent.
     h.doc.insert(15, ' and after');
     h.timers[0]?.();
+    await h.tick();
     h.socket().open();
     h.socket().deliver({
       t: 'sync',
@@ -278,10 +328,9 @@ describe('reconnection', () => {
     expect(replica.toString()).toBe('before the drop and after');
   });
 
-  it('stops retrying once it has been closed deliberately', () => {
+  it('stops retrying once it has been closed deliberately', async () => {
     const h = harness();
-    h.client.connect();
-    h.socket().open();
+    (await h.connect()).open();
     h.client.close();
 
     expect(h.client.status).toBe('offline');
