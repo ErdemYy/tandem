@@ -1,4 +1,4 @@
-import type { Doc, Patch, Update } from '@tandem/crdt';
+import type { SequenceDoc, Patch, Update } from '@tandem/crdt';
 import {
   Annotation,
   Compartment,
@@ -32,7 +32,7 @@ export function isRemote(update: ViewUpdate): boolean {
 }
 
 export interface CollabOptions {
-  readonly doc: Doc;
+  readonly doc: SequenceDoc;
   readonly onLocalUpdate: (update: Update) => void;
   /** Called when the caret or selection moves, for presence. */
   readonly onSelection?: (selection: { anchor: number; head: number }) => void;
@@ -103,6 +103,6 @@ export function applyRemotePatches(view: EditorView, patches: readonly Patch[]):
 }
 
 /** Builds a fresh state whose text matches the CRDT. Used when the document first loads. */
-export function stateFromDoc(doc: Doc, extensions: Extension): EditorState {
+export function stateFromDoc(doc: SequenceDoc, extensions: Extension): EditorState {
   return EditorState.create({ doc: doc.toString(), extensions });
 }

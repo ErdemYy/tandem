@@ -1,4 +1,4 @@
-import { Doc } from '@tandem/crdt';
+import { Doc, SequenceDoc } from '@tandem/crdt';
 import { asc, eq } from 'drizzle-orm';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -167,7 +167,7 @@ describe('snapshots', () => {
           const documentId = await newDocument();
           const author = new Doc('alice');
           // What a room holds: the same replica, fed every update as it is written.
-          const mirror = new Doc('server');
+          const mirror = new SequenceDoc('server');
           const cutAfter = cut % words.length;
           let replayedAfterSnapshot = 0;
 

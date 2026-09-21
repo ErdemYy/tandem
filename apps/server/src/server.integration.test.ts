@@ -1,6 +1,7 @@
 import { Doc } from '@tandem/crdt';
 import {
   CLOSE_CODES,
+  LIMITS,
   PROTOCOL_VERSION,
   encodeClientMessage,
   parseServerMessage,
@@ -145,6 +146,11 @@ class Socket {
 
   send(message: ClientMessage): void {
     this.#ws.send(encodeClientMessage(message));
+  }
+
+  /** Bypasses the schema, so a frame the protocol could never produce can be sent. */
+  sendRaw(payload: string): void {
+    this.#ws.send(payload);
   }
 
   join(clientId: string, docId: string, ticket: string): void {
@@ -487,6 +493,22 @@ describe('editing over a socket', () => {
 
     alice.close();
     bob.close();
+  });
+});
+
+describe('abuse limits, over a real socket', () => {
+  it('closes a connection that sends a frame larger than the limit', async () => {
+    // The `ws` server refuses this before a byte reaches application code, which is the
+    // whole point — an oversized frame must never be buffered into a string just so it
+    // can be rejected. Tested here rather than against the connection state machine,
+    // because the connection never sees it.
+    const app = await startServer();
+    const socket = await new Socket(portOf(app)).open();
+
+    socket.sendRaw('x'.repeat(LIMITS.maxMessageBytes + 1));
+
+    const closed = await socket.waitForClose();
+    expect(closed.code).toBe(1009); // RFC 6455: message too big
   });
 });
 

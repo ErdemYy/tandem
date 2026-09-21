@@ -1,4 +1,4 @@
-import { Doc, type Patch } from '@tandem/crdt';
+import { SequenceDoc, type Patch } from '@tandem/crdt';
 import {
   PROTOCOL_VERSION,
   encodeServerMessage,
@@ -51,7 +51,7 @@ class FakeSocket implements SocketLike {
 }
 
 interface Harness {
-  readonly doc: Doc;
+  readonly doc: SequenceDoc;
   readonly client: SyncClient;
   readonly sockets: FakeSocket[];
   readonly patches: Patch[];
@@ -68,7 +68,7 @@ interface Harness {
 }
 
 function harness(clientId = 'alice'): Harness {
-  const doc = new Doc(clientId);
+  const doc = new SequenceDoc(clientId);
   const sockets: FakeSocket[] = [];
   const patches: Patch[] = [];
   const statuses: ConnectionStatus[] = [];
@@ -174,7 +174,7 @@ describe('handshake', () => {
     const h = harness();
     (await h.connect()).open();
 
-    const server = new Doc('server');
+    const server = new SequenceDoc('server');
     h.socket().deliver({
       t: 'sync',
       v: PROTOCOL_VERSION,
@@ -195,7 +195,7 @@ describe('handshake', () => {
     h.doc.insert(0, 'written while offline');
     (await h.connect()).open();
 
-    const server = new Doc('server');
+    const server = new SequenceDoc('server');
     h.socket().deliver({
       t: 'sync',
       v: PROTOCOL_VERSION,
@@ -206,7 +206,7 @@ describe('handshake', () => {
 
     const update = h.socket().ofType('update')[0];
     expect(update).toBeDefined();
-    const replica = new Doc('server');
+    const replica = new SequenceDoc('server');
     replica.applyUpdate(update?.update ?? { inserts: [], deletes: [] });
     expect(replica.toString()).toBe('written while offline');
   });
@@ -277,7 +277,7 @@ describe('editing', () => {
 
   it('applies a remote update and reports it as patches', async () => {
     const h = await synced();
-    const peer = new Doc('bob');
+    const peer = new SequenceDoc('bob');
     h.socket().deliver({ t: 'update', update: peer.insert(0, 'hi') });
 
     expect(h.doc.toString()).toBe('hi');
@@ -336,7 +336,7 @@ describe('reconnection', () => {
     // The server asked for everything, so everything goes — including the edit that
     // was made while the connection was down.
     const update = h.socket().ofType('update')[0];
-    const replica = new Doc('server');
+    const replica = new SequenceDoc('server');
     replica.applyUpdate(update?.update ?? { inserts: [], deletes: [] });
     expect(replica.toString()).toBe('before the drop and after');
   });

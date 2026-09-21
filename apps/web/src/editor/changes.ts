@@ -1,4 +1,4 @@
-import type { Doc, Patch, Update } from '@tandem/crdt';
+import type { SequenceDoc, Patch, Update } from '@tandem/crdt';
 import { ChangeSet, type ChangeSpec } from '@codemirror/state';
 
 /**
@@ -24,7 +24,7 @@ import { ChangeSet, type ChangeSpec } from '@codemirror/state';
  * Deletion happens before insertion within a change, because a replacement is exactly
  * that: remove the old span, then insert the new text where it was.
  */
-export function applyChangeSet(doc: Doc, changes: ChangeSet): Update[] {
+export function applyChangeSet(doc: SequenceDoc, changes: ChangeSet): Update[] {
   const updates: Update[] = [];
   let offset = 0;
 

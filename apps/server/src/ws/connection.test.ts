@@ -2,8 +2,10 @@ import { Doc, type Update } from '@tandem/crdt';
 import {
   CLOSE_CODES,
   ERROR_CODES,
+  LIMITS,
   PROTOCOL_VERSION,
   encodeClientMessage,
+  parseClientMessage,
   parseServerMessage,
   type ClientMessage,
   type Role,
@@ -13,7 +15,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { DocRoom } from '../docs/room.js';
 import type { DocumentStore } from '../docs/store.js';
-import { Connection, type Authorisation, type Socket } from './connection.js';
+import { Connection, type Authorisation, type ConnectionDeps, type Socket } from './connection.js';
 
 /**
  * The connection state machine, driven without a socket or a database.
@@ -68,7 +70,10 @@ let tickets: Map<string, Authorisation>;
 /** Replica ids already claimed, so the "someone else's clientId" rule can be exercised. */
 let replicaOwners: Map<string, string>;
 
-function harness(): { socket: FakeSocket; connection: Connection } {
+function harness(overrides: Partial<ConnectionDeps> = {}): {
+  socket: FakeSocket;
+  connection: Connection;
+} {
   const socket = new FakeSocket();
   const connection = new Connection(socket, {
     authorise: (join) => {
@@ -90,6 +95,7 @@ function harness(): { socket: FakeSocket; connection: Connection } {
       rooms.set(documentId, room);
       return room;
     },
+    ...overrides,
   });
   return { socket, connection };
 }
@@ -554,5 +560,118 @@ describe('room lifecycle', () => {
     // it and will resend, and dropping it here would lose work that was accepted.
     expect(written).toHaveLength(1);
     expect(written[0]?.inserts[0]?.value).toBe('kept');
+  });
+
+  /**
+   * The abuse limits from section 11 of the plan.
+   *
+   * Every one of these is a number written down in `LIMITS` and enforced somewhere else,
+   * which is exactly the arrangement where a limit quietly stops being enforced. These
+   * tests exist so that deleting the check fails the build rather than the deployment.
+   */
+  describe('abuse limits', () => {
+    it('refuses an update that would take the document over its size limit', async () => {
+      // A small ceiling, injected. The real one is half a million elements, and filling
+      // a document to it would make this test slower than the rest of the suite.
+      issue('t', 'user-1', 'doc', 'editor');
+      const { socket, connection } = harness({ maxDocumentElements: 20 });
+      await join(connection, 'alice', 't');
+
+      const room = rooms.get('doc')!;
+      const filler = new Doc('filler');
+      room.applyRemote(filler.insert(0, 'x'.repeat(15)), 0);
+      const before = room.doc.toString();
+
+      const doc = new Doc('alice');
+      await send(connection, { t: 'update', mid: 0, update: doc.insert(0, 'y'.repeat(10)) });
+
+      expect(socket.ofType('error')[0]?.code).toBe(ERROR_CODES.tooLarge);
+      expect(socket.closed?.code).toBe(CLOSE_CODES.tooLarge);
+      // Refused before it was applied: the replica must be untouched.
+      expect(room.doc.toString()).toBe(before);
+    });
+
+    it('accepts an update that fits exactly', async () => {
+      issue('t', 'user-1', 'doc', 'editor');
+      const { socket, connection } = harness({ maxDocumentElements: 20 });
+      await join(connection, 'alice', 't');
+
+      const room = rooms.get('doc')!;
+      const filler = new Doc('filler');
+      room.applyRemote(filler.insert(0, 'x'.repeat(15)), 0);
+
+      const doc = new Doc('alice');
+      await send(connection, { t: 'update', mid: 0, update: doc.insert(0, 'yyyyy') });
+      await settle();
+
+      expect(socket.ofType('error')).toHaveLength(0);
+      expect(room.elementCount).toBe(20);
+    });
+
+    it('counts tombstones towards the size limit', async () => {
+      // Deleted characters cost the same memory as live ones. A limit that ignored them
+      // would not bound what it exists to bound.
+      issue('t', 'user-1', 'doc', 'editor');
+      const { connection } = harness();
+      await join(connection, 'alice', 't');
+
+      const room = rooms.get('doc')!;
+      const filler = new Doc('filler');
+      room.applyRemote(filler.insert(0, 'x'.repeat(1000)), 0);
+      const withText = room.elementCount;
+
+      room.applyRemote(filler.delete(0, 1000), 0);
+
+      expect(room.doc.length).toBe(0);
+      expect(room.elementCount).toBe(withText);
+    });
+
+    it('refuses a replica id longer than the limit', () => {
+      const encoded = JSON.stringify({
+        t: 'join',
+        v: PROTOCOL_VERSION,
+        docId: 'doc',
+        clientId: 'c'.repeat(LIMITS.maxClientIdLength + 1),
+        sv: {},
+        ticket: tok('t'),
+      });
+
+      expect(parseClientMessage(encoded).ok).toBe(false);
+    });
+
+    it('refuses a display name longer than the limit', () => {
+      const encoded = JSON.stringify({
+        t: 'awareness',
+        state: {
+          user: { name: 'n'.repeat(LIMITS.maxUserNameLength + 1), color: '#abcdef' },
+          cursor: null,
+        },
+      });
+
+      expect(parseClientMessage(encoded).ok).toBe(false);
+    });
+
+    it('closes a connection whose pending buffer will not drain', async () => {
+      issue('t', 'user-1', 'doc', 'editor');
+      const { socket, connection } = harness();
+      await join(connection, 'alice', 't');
+
+      // Operations whose origin never arrives. They are causally blocked for ever, so
+      // the buffer only grows — which is the state the ceiling exists to end.
+      let mid = 0;
+      while (socket.closed === null && mid < 200) {
+        const inserts = Array.from({ length: 256 }, (_, k) => ({
+          id: { client: 'alice', seq: 100_000 + mid * 256 + k },
+          lamport: 100_000 + mid * 256 + k,
+          origin: { client: 'ghost', seq: 999_999 },
+          value: 'x',
+        }));
+        await send(connection, { t: 'update', mid, update: { inserts, deletes: [] } });
+        mid += 1;
+      }
+
+      expect(socket.closed?.code).toBe(CLOSE_CODES.tooLarge);
+      expect(socket.ofType('error').at(-1)?.code).toBe(ERROR_CODES.tooLarge);
+    });
   });
 });

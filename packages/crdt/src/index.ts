@@ -24,6 +24,21 @@ export { DocV1 } from './v1/doc.js';
  * held to the same differential suite.
  */
 export { DocV2 } from './v2/doc.js';
+
+/**
+ * The implementation the application actually runs on.
+ *
+ * All three stay exported — `Doc` because it is the reference the others are tested
+ * against, `DocV1` and `DocV2` because the benchmarks measure all of them — but the
+ * server and the client import this alias. Which implementation ships is then one line
+ * here rather than a decision scattered across two applications, and a reader can see
+ * the answer without grepping.
+ *
+ * It is `DocV2`: the same RGA, the same output on 200,000 randomised differential
+ * scripts, and between parity and five times faster than Yjs where v0 was twelve to a
+ * hundred and twenty-eight times slower. See docs/BENCHMARKS.md.
+ */
+export { DocV2 as SequenceDoc } from './v2/doc.js';
 export type {
   ClientId,
   DeleteRange,

@@ -27,11 +27,16 @@ the absolute ones would differ on other hardware.
 
 ## The three implementations
 
-| version | representation                                                      |
-| ------- | ------------------------------------------------------------------- |
-| v0      | one entry per UTF-16 code unit in a flat array, every lookup a scan |
-| v1      | consecutive characters from one replica stored as a run             |
-| v2      | v1's runs held in an order-statistic tree                           |
+| version | representation                                                      | ships |
+| ------- | ------------------------------------------------------------------- | ----- |
+| v0      | one entry per UTF-16 code unit in a flat array, every lookup a scan | no    |
+| v1      | consecutive characters from one replica stored as a run             | no    |
+| v2      | v1's runs held in an order-statistic tree                           | yes   |
+
+**The server and the client run on v2.** They ran on v0 until Phase 7, which made the
+optimisation work decorative and the product slow; the switch is one line in
+`packages/crdt/src/index.ts` and its effect on the load tests is at the bottom of this
+document.
 
 v0 is not a strawman that was later thrown away. It is the reference implementation, it
 is deliberately the slowest thing that can obviously be correct, and it is still in the
@@ -156,57 +161,66 @@ balancer, so it usually lands on an instance that never saw most of the writes.
 
 ### One document, N concurrent writers
 
-Twenty seconds of typing, then a drain. Rate is per writer.
+Twenty seconds of typing, then a drain. Rate is per writer. **These are v2 numbers**; the
+v0 column is what the same runs produced before the application was switched over, and is
+kept because the difference is the whole argument for having done it.
 
-| writers | rate/s | markers | p50    | p95    | max    | convergence                              |
-| ------- | ------ | ------- | ------ | ------ | ------ | ---------------------------------------- |
-| 1       | 4      | 79      | n/a    | n/a    | n/a    | ✅ 1 of 1 writers                        |
-| 10      | 4      | 790     | 32 ms  | 38 ms  | 44 ms  | ✅ 10 of 10                              |
-| 50      | 4      | 3,950   | 69 ms  | 880 ms | 1.72 s | ✅ 50 of 50                              |
-| 100     | 4      | 7,898   | 53 ms  | 670 ms | 912 ms | ✅ 100 of 100, all 7,898 markers present |
-| 250     | 1      | 2,007   | 228 ms | 957 ms | 1.28 s | ✅ 250 of 250                            |
-
-The 250-writer row is at one character per second rather than four, and the rate column
-is there so the rows are not read as comparable when they are not. At four per second
-that configuration does not complete — see below.
+| writers | rate/s | markers | p50    | p95       | max    | v0 p95    | convergence   |
+| ------- | ------ | ------- | ------ | --------- | ------ | --------- | ------------- |
+| 1       | 4      | 79      | n/a    | n/a       | n/a    | n/a       | ✅ 1 of 1     |
+| 10      | 4      | 790     | 32 ms  | 38 ms     | 44 ms  | 38 ms     | ✅ 10 of 10   |
+| 50      | 4      | 3,950   | 69 ms  | 880 ms    | 1.72 s | 880 ms    | ✅ 50 of 50   |
+| 100     | 4      | 7,900   | 44 ms  | **77 ms** | 191 ms | 670 ms    | ✅ 100 of 100 |
+| 250     | 4      | 18,901  | 10.5 s | 13.4 s    | 15.5 s | ❌ failed | ✅ 250 of 250 |
 
 With one writer there is nothing to propagate to, so the metric is empty by construction.
+The 10 and 50 writer rows were not re-measured on v2; at that size the CRDT is not the
+cost.
 
-At 250 writers all three instances sit at 97–110% CPU — one saturated core each — while
-the load generator uses 11–28%, so the cluster is the limit rather than the tool. The
-fan-out is quadratic in writers per document: 250 writers at one operation per second is
-250 × 249 ≈ 62,000 outbound messages per second, and that is inherent to a shared
-document rather than to this implementation.
+**At 250 writers, v0 could not complete the run at all** — 32 of 250 sockets failed to
+establish and only 216 writers' work reached the document. On v2 every socket connects,
+every one of 18,901 operations arrives, and all 250 writers are represented. Latency is
+poor (p95 13.4 s) because the fan-out is quadratic in writers per document: 250 writers
+at four operations per second is roughly 250,000 outbound messages per second, which is
+inherent to a shared document rather than to this implementation.
 
-**A measurement error worth recording.** The first run at 100 writers reported 7,900
-operations sent but only 5,344 in the converged document, and at 250 the convergence
-check failed outright. That looked like data loss and was not: virtual users were closing
-their sockets the instant they stopped typing, so anything still in flight died with the
-connection. Adding a drain phase — stay connected, send nothing — made 100 writers
-converge exactly, 7,898 of 7,898, and dropped p95 from 6.28 s to 670 ms. The load
-generator was losing the data, not the server.
+**A hypothesis of mine that turned out to be wrong, and is left here rather than
+quietly replaced.** When v0 failed this scenario the servers logged nothing, so this
+document previously said the evidence pointed at one container opening 250 WebSockets
+through Docker Desktop's NAT — while explicitly declining to claim the cluster would have
+coped. It would not have. The server was the limit; it was simply too slow to say so.
+Silence in the logs was not the absence of a server-side problem, and reading it that way
+was the mistake.
 
-At 250 writers sending four operations per second each, 32 of 250 sockets failed to
-establish and convergence genuinely failed. The servers logged nothing at all, so the
-failure is on the client side of the connection — one container opening 250 WebSockets
-through Docker Desktop's NAT on Windows. **That is not the same as knowing the server
-would have coped**, and no claim is made either way.
+**A measurement error, also worth recording.** The first run at 100 writers reported
+7,900 operations sent but only 5,344 in the converged document. That looked like data
+loss and was not: virtual users were closing their sockets the instant they stopped
+typing, so anything still in flight died with the connection. Adding a drain phase — stay
+connected, send nothing — made it converge exactly. The load generator was losing the
+data, not the server.
 
 ### Many documents, two writers each
 
-| documents | connections | p50   | p95   | convergence                   |
-| --------- | ----------- | ----- | ----- | ----------------------------- |
-| 250       | 500         | 31 ms | 64 ms | ✅ 25 of 25 sampled documents |
-| 500       | 1,000       | —     | —     | ❌ 1 of 25 sampled            |
+Thirty seconds, 1,000 concurrent connections at 500 documents.
 
-500 documents with two writers each is what the project plan asks for, and it fails on
-this setup: 12% of sockets error out. The servers log nothing, so as above the evidence
-points at the load generator and the host's networking rather than at the cluster — but
-it is an untested claim, and the plan's scenario is recorded as **not passing** rather
-than explained away.
+| documents | connections | rate/s | p50   | p95    | convergence                            |
+| --------- | ----------- | ------ | ----- | ------ | -------------------------------------- |
+| 250       | 500         | 2      | 31 ms | 64 ms  | ✅ 25 of 25 sampled                    |
+| 500       | 1,000       | 0.5    | —     | —      | ✅ 25 of 25 sampled                    |
+| 500       | 1,000       | 1      | 33 ms | 74 ms  | ✅ 25 of 25 sampled                    |
+| 500       | 1,000       | 2      | 26 ms | 130 ms | ❌ 4 of 25 sampled, 8.9% socket errors |
 
-At 250 documents, 500 concurrent connections, 605 operations per second, everything
-converges and p95 is 64 ms.
+**The plan's scenario — 500 documents with two writers each — passes**, at one operation
+per second per writer, with p95 at 74 ms. It fails at two.
+
+The limit is traffic, not connections, and that was worth establishing rather than
+assuming: holding 1,000 sockets open is fine at half an operation per second and fine at
+one, and the same 1,000 sockets start erroring at two. Two instances sat above 80% CPU
+during these runs while the third was nearly idle, so the aggregate ceiling here is
+somewhere between one and two thousand operations per second — for this hardware, with
+three single-core containers and a load generator on the same machine.
+
+On v0 this scenario failed at every rate tried.
 
 ### Killing an instance under load
 

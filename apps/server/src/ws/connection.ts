@@ -48,6 +48,15 @@ export interface ConnectionDeps {
   readonly onClose?: (connection: Connection) => void;
   /** Injected so tests can drive time instead of waiting for it. */
   readonly now?: () => number;
+  /**
+   * Overrides the per-document size ceiling.
+   *
+   * Injected for the same reason `now` is: filling a document to half a million
+   * elements to watch the limit fire would make the test slower than the whole rest of
+   * the suite put together, and a limit nobody tests is a limit that quietly stops
+   * being enforced.
+   */
+  readonly maxDocumentElements?: number;
 }
 
 /**
@@ -248,6 +257,20 @@ export class Connection implements RoomMember {
         ERROR_CODES.forbidden,
         'an insert may only carry this connection’s own client id',
         CLOSE_CODES.forbidden,
+      );
+      return;
+    }
+
+    // Refused before it is applied, not after. Once the characters are in the replica
+    // the memory is already spent, and the operation log would carry them to every other
+    // instance as well.
+    const incoming = update.inserts.reduce((total, op) => total + op.value.length, 0);
+    const ceiling = this.#deps.maxDocumentElements ?? LIMITS.maxDocumentElements;
+    if (room.elementCount + incoming > ceiling) {
+      this.#fail(
+        ERROR_CODES.tooLarge,
+        'this document has reached its maximum size',
+        CLOSE_CODES.tooLarge,
       );
       return;
     }

@@ -16,6 +16,23 @@ export const LIMITS = {
   maxInsertLength: 16 * 1024,
   /** Maximum number of causally-blocked operations buffered per connection. */
   maxPendingOps: 10_000,
+  /**
+   * Maximum elements in one document: visible characters plus tombstones.
+   *
+   * This is a memory limit wearing a size limit's clothes. A replica costs a measured
+   * 132 bytes per element (see docs/BENCHMARKS.md), and every instance serving a
+   * document holds its own copy, so half a million elements bounds one document at
+   * roughly 66 MB per instance. Five hundred thousand characters is longer than most
+   * novels, so no honest document comes near it.
+   *
+   * **Tombstones count**, which is the uncomfortable part: a short document that has
+   * been heavily edited can reach the limit while looking small. That is not an
+   * oversight — deleted characters cost exactly as much memory as live ones, and
+   * excluding them would make the limit describe something other than the cost it
+   * exists to bound. It is also what makes tombstone collection the first thing worth
+   * building after this phase rather than a nicety.
+   */
+  maxDocumentElements: 500_000,
   /** Maximum length of a replica id. Generated as nanoid(10); the slack is deliberate. */
   maxClientIdLength: 64,
   /** Maximum number of replicas a version vector may mention. */

@@ -1,4 +1,4 @@
-import type { Doc, Patch, Update } from '@tandem/crdt';
+import type { SequenceDoc, Patch, Update } from '@tandem/crdt';
 import {
   PROTOCOL_VERSION,
   encodeClientMessage,
@@ -11,7 +11,7 @@ import {
 /**
  * The client half of the sync protocol.
  *
- * Deliberately free of React and of CodeMirror: it takes a `Doc`, a socket factory and
+ * Deliberately free of React and of CodeMirror: it takes a `SequenceDoc`, a socket factory and
  * two callbacks. That makes it testable on its own, and it keeps the interesting logic —
  * the handshake — out of a component's lifecycle.
  *
@@ -37,7 +37,7 @@ export type TimerHandle = unknown;
 export interface SyncClientOptions {
   readonly url: string;
   readonly docId: string;
-  readonly doc: Doc;
+  readonly doc: SequenceDoc;
   /**
    * Fetches a WebSocket ticket.
    *

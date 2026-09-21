@@ -1,4 +1,4 @@
-import type { Doc, Update, VersionVector } from '@tandem/crdt';
+import type { SequenceDoc, Update, VersionVector } from '@tandem/crdt';
 import type { AwarenessState } from '@tandem/protocol';
 
 import type { ClusterBus } from '../cluster/bus.js';
@@ -83,7 +83,7 @@ function mergeExcept(entries: readonly BatchEntry[], exclude: RoomMember): Updat
 
 export class DocRoom {
   readonly docId: string;
-  readonly doc: Doc;
+  readonly doc: SequenceDoc;
 
   readonly #store: DocumentStore;
   readonly #options: Required<RoomOptions>;
@@ -130,7 +130,7 @@ export class DocRoom {
 
   private constructor(
     docId: string,
-    doc: Doc,
+    doc: SequenceDoc,
     store: DocumentStore,
     lastGlobalSeq: number,
     lastSnapshotSeq: number,
@@ -177,6 +177,15 @@ export class DocRoom {
   /** Operations still waiting for a dependency. Should return to zero. */
   get pendingCount(): number {
     return this.doc.pendingCount;
+  }
+
+  /**
+   * Everything the replica holds: visible characters and tombstones alike.
+   *
+   * What the size limit is measured against, because both cost the same memory.
+   */
+  get elementCount(): number {
+    return this.doc.length + this.doc.deletedCount;
   }
 
   get unflushedOps(): number {

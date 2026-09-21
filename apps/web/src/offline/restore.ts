@@ -1,4 +1,4 @@
-import { Doc } from '@tandem/crdt';
+import { SequenceDoc } from '@tandem/crdt';
 
 /**
  * Rebuilds the replica from everything that was stored for it.
@@ -11,17 +11,20 @@ import { Doc } from '@tandem/crdt';
  * A source that will not decode is dropped rather than fatal: it costs the offline
  * edits it held, and the document itself is still on the server.
  */
-export function restoreReplica(clientId: string, sources: readonly (Uint8Array | null)[]): Doc {
-  let doc: Doc | null = null;
+export function restoreReplica(
+  clientId: string,
+  sources: readonly (Uint8Array | null)[],
+): SequenceDoc {
+  let doc: SequenceDoc | null = null;
   for (const bytes of sources) {
     if (bytes === null) continue;
     try {
-      const restored = Doc.decodeState(bytes, clientId);
+      const restored = SequenceDoc.decodeState(bytes, clientId);
       if (doc === null) doc = restored;
       else doc.applyUpdate(restored.updateSince(doc.versionVector()));
     } catch {
       /* an older format, or a corrupted snapshot */
     }
   }
-  return doc ?? new Doc(clientId);
+  return doc ?? new SequenceDoc(clientId);
 }

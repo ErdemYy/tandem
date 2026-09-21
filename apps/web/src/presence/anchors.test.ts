@@ -1,4 +1,4 @@
-import { Doc } from '@tandem/crdt';
+import { SequenceDoc } from '@tandem/crdt';
 import type { AwarenessState } from '@tandem/protocol';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -13,7 +13,7 @@ import { colorFor, refsToSelection, resolvePeers, selectionToRefs } from './anch
  * whole point of anchoring to a character is that it can.
  */
 
-function awareness(doc: Doc, at: number, name = 'Peer'): AwarenessState {
+function awareness(doc: SequenceDoc, at: number, name = 'Peer'): AwarenessState {
   return {
     user: { name, color: '#ff8800' },
     cursor: selectionToRefs(doc, { anchor: at, head: at }),
@@ -22,7 +22,7 @@ function awareness(doc: Doc, at: number, name = 'Peer'): AwarenessState {
 
 describe('selectionToRefs / refsToSelection', () => {
   it('round-trips a caret position within one replica', () => {
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'hello world');
 
     for (let at = 0; at <= doc.length; at += 1) {
@@ -32,15 +32,15 @@ describe('selectionToRefs / refsToSelection', () => {
   });
 
   it('round-trips a selection range', () => {
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'hello world');
     const refs = selectionToRefs(doc, { anchor: 2, head: 7 });
     expect(refsToSelection(doc, refs)).toEqual({ anchor: 2, head: 7 });
   });
 
   it('keeps a peer’s cursor still when text is inserted after it', () => {
-    const alice = new Doc('alice');
-    const bob = new Doc('bob');
+    const alice = new SequenceDoc('alice');
+    const bob = new SequenceDoc('bob');
     bob.applyUpdate(alice.insert(0, 'hello'));
 
     const refs = selectionToRefs(alice, { anchor: 2, head: 2 });
@@ -50,8 +50,8 @@ describe('selectionToRefs / refsToSelection', () => {
   });
 
   it('moves a peer’s cursor along when text is inserted before it', () => {
-    const alice = new Doc('alice');
-    const bob = new Doc('bob');
+    const alice = new SequenceDoc('alice');
+    const bob = new SequenceDoc('bob');
     bob.applyUpdate(alice.insert(0, 'hello'));
 
     const refs = selectionToRefs(alice, { anchor: 2, head: 2 });
@@ -61,8 +61,8 @@ describe('selectionToRefs / refsToSelection', () => {
   });
 
   it('collapses onto the gap when the anchored character is deleted', () => {
-    const alice = new Doc('alice');
-    const bob = new Doc('bob');
+    const alice = new SequenceDoc('alice');
+    const bob = new SequenceDoc('bob');
     bob.applyUpdate(alice.insert(0, 'abcdef'));
 
     const refs = selectionToRefs(alice, { anchor: 4, head: 4 });
@@ -73,15 +73,15 @@ describe('selectionToRefs / refsToSelection', () => {
 
   it('reports nothing for an anchor this replica has not seen', () => {
     // A peer that is ahead of us. Drawing nothing is honest; guessing a position is not.
-    const alice = new Doc('alice');
-    const bob = new Doc('bob');
+    const alice = new SequenceDoc('alice');
+    const bob = new SequenceDoc('bob');
     alice.insert(0, 'only alice has this');
 
     expect(refsToSelection(bob, selectionToRefs(alice, { anchor: 3, head: 3 }))).toBeNull();
   });
 
   it('treats the start of the document as a real position, not a missing one', () => {
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'abc');
     const refs = selectionToRefs(doc, { anchor: 0, head: 0 });
     expect(refs.anchor.id).toBeNull();
@@ -91,7 +91,7 @@ describe('selectionToRefs / refsToSelection', () => {
   it('clamps a position past the end instead of throwing', () => {
     // A stale selection can outlive the text it pointed at, and a thrown RangeError in
     // a presence broadcast would take the editor down with it.
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'abc');
     expect(() => selectionToRefs(doc, { anchor: 99, head: -4 })).not.toThrow();
     expect(refsToSelection(doc, selectionToRefs(doc, { anchor: 99, head: -4 }))).toEqual({
@@ -107,8 +107,8 @@ describe('selectionToRefs / refsToSelection', () => {
         fc.nat({ max: 50 }),
         fc.array(fc.string({ minLength: 1, maxLength: 4 }), { maxLength: 8 }),
         (before, at, after) => {
-          const alice = new Doc('alice');
-          const bob = new Doc('bob');
+          const alice = new SequenceDoc('alice');
+          const bob = new SequenceDoc('bob');
           for (const word of before) bob.applyUpdate(alice.insert(alice.length, word));
 
           const position = alice.length === 0 ? 0 : at % (alice.length + 1);
@@ -130,8 +130,8 @@ describe('selectionToRefs / refsToSelection', () => {
 
 describe('resolvePeers', () => {
   it('resolves every peer it can place', () => {
-    const alice = new Doc('alice');
-    const bob = new Doc('bob');
+    const alice = new SequenceDoc('alice');
+    const bob = new SequenceDoc('bob');
     bob.applyUpdate(alice.insert(0, 'shared text'));
 
     const peers = resolvePeers(bob, { alice: awareness(alice, 4, 'Alice') });
@@ -141,20 +141,20 @@ describe('resolvePeers', () => {
   });
 
   it('drops a peer whose anchor is unknown rather than misplacing them', () => {
-    const alice = new Doc('alice');
+    const alice = new SequenceDoc('alice');
     alice.insert(0, 'unseen');
-    expect(resolvePeers(new Doc('bob'), { alice: awareness(alice, 3) })).toEqual([]);
+    expect(resolvePeers(new SequenceDoc('bob'), { alice: awareness(alice, 3) })).toEqual([]);
   });
 
   it('drops a peer with no cursor at all', () => {
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'text');
     const idle: AwarenessState = { user: { name: 'Idle', color: '#000000' }, cursor: null };
     expect(resolvePeers(doc, { idle })).toEqual([]);
   });
 
   it('orders peers stably, so decorations do not flicker', () => {
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'text');
     const peers = { zoe: awareness(doc, 1, 'Zoe'), amy: awareness(doc, 2, 'Amy') };
     expect(resolvePeers(doc, peers).map((p) => p.clientId)).toEqual(['amy', 'zoe']);

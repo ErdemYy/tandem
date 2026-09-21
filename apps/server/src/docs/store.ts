@@ -1,4 +1,4 @@
-import { Doc, type DeleteRange, type InsertOp, type Update } from '@tandem/crdt';
+import { SequenceDoc, type DeleteRange, type InsertOp, type Update } from '@tandem/crdt';
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 
 import type { Database } from '../db/client.js';
@@ -20,7 +20,7 @@ export interface PersistedUpdate {
 }
 
 export interface LoadedDocument {
-  readonly doc: Doc;
+  readonly doc: SequenceDoc;
   /** The cursor for anti-entropy and for deciding when the next snapshot is due. */
   readonly lastGlobalSeq: number;
   readonly fromSnapshot: boolean;
@@ -148,8 +148,8 @@ export class DocumentStore {
 
     const doc =
       snapshot === undefined
-        ? new Doc(replicaId)
-        : Doc.decodeState(new Uint8Array(snapshot.state), replicaId);
+        ? new SequenceDoc(replicaId)
+        : SequenceDoc.decodeState(new Uint8Array(snapshot.state), replicaId);
     const from = snapshot?.upToGlobal ?? 0;
 
     const rows = await this.#db
@@ -191,7 +191,7 @@ export class DocumentStore {
    *
    * Returns false when the lock was not available.
    */
-  async writeSnapshot(documentId: string, doc: Doc, upToGlobal: number): Promise<boolean> {
+  async writeSnapshot(documentId: string, doc: SequenceDoc, upToGlobal: number): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
       const [lock] = await tx.execute<{ locked: boolean }>(
         sql`SELECT pg_try_advisory_xact_lock(hashtext(${documentId})) AS locked`,

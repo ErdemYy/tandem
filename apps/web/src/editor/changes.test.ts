@@ -1,4 +1,4 @@
-import { Doc } from '@tandem/crdt';
+import { SequenceDoc } from '@tandem/crdt';
 import { ChangeSet, EditorState } from '@codemirror/state';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +15,7 @@ import { applyChangeSet, patchesToChanges } from './changes.js';
  */
 
 /** Applies a transaction to a state and mirrors it into the CRDT. Returns both. */
-function edit(state: EditorState, doc: Doc, changes: ChangeSet): EditorState {
+function edit(state: EditorState, doc: SequenceDoc, changes: ChangeSet): EditorState {
   applyChangeSet(doc, changes);
   return state.update({ changes }).state;
 }
@@ -27,7 +27,7 @@ function stateOf(text: string): EditorState {
 describe('local editor changes → CRDT', () => {
   it('mirrors a simple insertion', () => {
     const state = stateOf('');
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     const next = edit(state, doc, ChangeSet.of({ from: 0, insert: 'hello' }, 0));
 
     expect(doc.toString()).toBe(next.doc.toString());
@@ -36,7 +36,7 @@ describe('local editor changes → CRDT', () => {
 
   it('mirrors a replacement as a delete followed by an insert', () => {
     const state = stateOf('hello world');
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'hello world');
 
     const next = edit(state, doc, ChangeSet.of({ from: 6, to: 11, insert: 'there' }, 11));
@@ -50,7 +50,7 @@ describe('local editor changes → CRDT', () => {
     // wrong place, and it only shows up once a transaction touches two spots at once —
     // which is exactly what a multi-cursor edit or a find-and-replace does.
     const state = stateOf('one two three');
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'one two three');
 
     const changes = ChangeSet.of(
@@ -68,7 +68,7 @@ describe('local editor changes → CRDT', () => {
 
   it('handles a multi-line paste', () => {
     const state = stateOf('start\nend');
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'start\nend');
 
     const next = edit(state, doc, ChangeSet.of({ from: 6, insert: 'middle\nmore\n' }, 9));
@@ -79,7 +79,7 @@ describe('local editor changes → CRDT', () => {
 
   it('handles emoji as the two code units they are', () => {
     const state = stateOf('');
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     let next = edit(state, doc, ChangeSet.of({ from: 0, insert: 'a😀b' }, 0));
     expect(doc.toString()).toBe(next.doc.toString());
     expect(next.doc.length).toBe(4);
@@ -94,7 +94,7 @@ describe('local editor changes → CRDT', () => {
   it('handles a composition replacing what it had already inserted', () => {
     // What an IME produces: provisional text, then a replacement of that exact range.
     const state = stateOf('say ');
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'say ');
 
     let next = edit(state, doc, ChangeSet.of({ from: 4, insert: 'ni' }, 4));
@@ -107,7 +107,7 @@ describe('local editor changes → CRDT', () => {
   });
 
   it('ignores a transaction that changes nothing', () => {
-    const doc = new Doc('a');
+    const doc = new SequenceDoc('a');
     doc.insert(0, 'abc');
     expect(applyChangeSet(doc, ChangeSet.empty(3))).toEqual([]);
   });
@@ -172,7 +172,7 @@ describe('round trip', () => {
         ),
         (edits) => {
           let state = stateOf('');
-          const doc = new Doc('a');
+          const doc = new SequenceDoc('a');
 
           for (const step of edits) {
             const length = state.doc.length;
@@ -202,8 +202,8 @@ describe('round trip', () => {
         ),
         (edits) => {
           let state = stateOf('');
-          const local = new Doc('a');
-          const remote = new Doc('b');
+          const local = new SequenceDoc('a');
+          const remote = new SequenceDoc('b');
           let remoteState = stateOf('');
 
           for (const step of edits) {

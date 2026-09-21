@@ -1,4 +1,4 @@
-import type { Doc, OpRef } from '@tandem/crdt';
+import type { SequenceDoc, OpRef } from '@tandem/crdt';
 import type { AwarenessState } from '@tandem/protocol';
 
 /**
@@ -19,7 +19,10 @@ export interface Selection {
 }
 
 /** Turns an editor selection into anchors, for broadcasting. */
-export function selectionToRefs(doc: Doc, selection: Selection): { anchor: OpRef; head: OpRef } {
+export function selectionToRefs(
+  doc: SequenceDoc,
+  selection: Selection,
+): { anchor: OpRef; head: OpRef } {
   return {
     anchor: { id: doc.idAt(clamp(selection.anchor, doc.length)), assoc: -1 },
     head: { id: doc.idAt(clamp(selection.head, doc.length)), assoc: -1 },
@@ -34,7 +37,7 @@ export function selectionToRefs(doc: Doc, selection: Selection): { anchor: OpRef
  * nothing until we catch up rather than to guess a position.
  */
 export function refsToSelection(
-  doc: Doc,
+  doc: SequenceDoc,
   refs: { anchor: OpRef; head: OpRef } | null,
 ): Selection | null {
   if (refs === null) return null;
@@ -56,7 +59,7 @@ export interface PeerCursor {
 
 /** Resolves every peer's anchors, dropping the ones this replica cannot place yet. */
 export function resolvePeers(
-  doc: Doc,
+  doc: SequenceDoc,
   peers: Readonly<Record<string, AwarenessState>>,
 ): PeerCursor[] {
   const resolved: PeerCursor[] = [];
