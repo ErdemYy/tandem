@@ -10,7 +10,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter \"./apps/*\" run dev",
+    "dev": "pnpm --filter \"@tandem/crdt\" --filter \"@tandem/protocol\" run build && pnpm --parallel --filter \"@tandem/crdt\" --filter \"@tandem/protocol\" --filter \"./apps/*\" run dev",
     "build": "pnpm --recursive run build",
     "test": "vitest run",
     "test:watch": "vitest",

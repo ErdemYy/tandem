@@ -36,6 +36,9 @@ docker compose up -d postgres redis
 pnpm dev
 ```
 
+That takes about a minute from a clean checkout — `pnpm dev` compiles the workspace
+libraries before starting the watchers, so there is no separate build step to forget.
+
 The client is on <http://localhost:5173>. Register an account, create a document, then
 open the same URL in a second browser (or a private window), register again, and share
 the document with the second account from the toolbar. Type in both.
