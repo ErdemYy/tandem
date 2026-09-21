@@ -59,6 +59,7 @@ interface Harness {
   readonly timers: (() => void)[];
   readonly ticketRequests: number[];
   readonly pendingCounts: number[];
+  readonly intervals: (() => void)[];
   socket(): FakeSocket;
   /** Connects and waits for the ticket fetch, which is a promise even in the fake. */
   connect(): Promise<FakeSocket>;
@@ -74,6 +75,7 @@ function harness(clientId = 'alice'): Harness {
   const timers: (() => void)[] = [];
   const ticketRequests: number[] = [];
   const pendingCounts: number[] = [];
+  const intervals: (() => void)[] = [];
 
   const client = new SyncClient({
     url: 'ws://test/ws',
@@ -98,6 +100,15 @@ function harness(clientId = 'alice'): Harness {
     clearTimer: () => {
       /* nothing to cancel in the fake */
     },
+    setInterval: (fn): TimerHandle => {
+      intervals.push(fn);
+      return intervals.length;
+    },
+    clearInterval: () => {
+      intervals.length = 0;
+    },
+    pingIntervalMs: 1,
+    deadAfterMs: 10,
   });
 
   // The ticket is fetched before the socket opens, so a connection attempt needs a
@@ -122,6 +133,7 @@ function harness(clientId = 'alice'): Harness {
     timers,
     ticketRequests,
     pendingCounts,
+    intervals,
     socket,
     connect: async () => {
       client.connect();
@@ -130,6 +142,20 @@ function harness(clientId = 'alice'): Harness {
     },
     tick,
   };
+}
+
+/** A harness that has completed the handshake and is ready to send. */
+async function synced(): Promise<Harness> {
+  const h = harness();
+  (await h.connect()).open();
+  h.socket().deliver({
+    t: 'sync',
+    v: PROTOCOL_VERSION,
+    role: 'editor',
+    update: { inserts: [], deletes: [] },
+    sv: {},
+  });
+  return h;
 }
 
 describe('handshake', () => {
@@ -196,19 +222,6 @@ describe('handshake', () => {
 });
 
 describe('editing', () => {
-  async function synced(): Promise<Harness> {
-    const h = harness();
-    (await h.connect()).open();
-    h.socket().deliver({
-      t: 'sync',
-      v: PROTOCOL_VERSION,
-      role: 'editor',
-      update: { inserts: [], deletes: [] },
-      sv: {},
-    });
-    return h;
-  }
-
   it('sends local updates with increasing message numbers', async () => {
     const h = await synced();
     h.client.send(h.doc.insert(0, 'a'));
@@ -326,6 +339,33 @@ describe('reconnection', () => {
     const replica = new Doc('server');
     replica.applyUpdate(update?.update ?? { inserts: [], deletes: [] });
     expect(replica.toString()).toBe('before the drop and after');
+  });
+
+  it('gives up on a socket that stops answering', async () => {
+    // Losing Wi-Fi does not close a socket. Without this the page would sit on a dead
+    // connection reporting "Connected" while nothing got through.
+    const h = await synced();
+    expect(h.intervals).toHaveLength(1);
+
+    // Silence for longer than the timeout, then the liveness check runs.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    h.intervals[0]?.();
+
+    expect(h.client.status).toBe('offline');
+    expect(h.socket().closeCalls).toBe(1);
+  });
+
+  it('keeps pinging a socket that is answering', async () => {
+    const h = await synced();
+    h.intervals[0]?.();
+
+    expect(h.socket().ofType('ping')).toHaveLength(1);
+    expect(h.client.status).toBe('synced');
+
+    // A pong counts as a sign of life, so the next check is happy too.
+    h.socket().deliver({ t: 'pong' });
+    h.intervals[0]?.();
+    expect(h.client.status).toBe('synced');
   });
 
   it('stops retrying once it has been closed deliberately', async () => {

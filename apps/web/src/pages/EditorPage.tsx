@@ -6,11 +6,16 @@ import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { nanoid } from 'nanoid';
 import { useEffect, useRef, useState } from 'react';
 
-import { api, type Role } from '../api/client.js';
+import { api, type Me, type Role } from '../api/client.js';
 import { applyRemotePatches, collab, setEditable } from '../editor/collab.js';
+import { DocumentPersistence, indexedDbStore, replicaKey } from '../offline/store.js';
+import { colorFor, resolvePeers, selectionToRefs } from '../presence/anchors.js';
+import { peerCursors, showPeerCursors } from '../presence/cursors.js';
 import { navigate } from '../routing.js';
 import { SyncClient, type ConnectionStatus } from '../sync/client.js';
 import { ShareDialog } from '../ui/ShareDialog.js';
+import { VersionPanel } from '../ui/VersionPanel.js';
+import { replacementFor } from '../versions/diff.js';
 
 /**
  * Each browser tab is its own replica.
@@ -47,13 +52,19 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
   offline: 'Offline',
 };
 
-export function EditorPage({ docId }: { docId: string }): React.ReactElement {
+/** Presence expires after thirty seconds on the server; this keeps it alive. */
+const HEARTBEAT_MS = 10_000;
+
+export function EditorPage({ docId, me }: { docId: string; me: Me }): React.ReactElement {
   const host = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [pending, setPending] = useState(0);
   const [role, setRole] = useState<Role | null>(null);
   const [title, setTitle] = useState('');
+  const [peerCount, setPeerCount] = useState(0);
   const [sharing, setSharing] = useState(false);
+  const [showingHistory, setShowingHistory] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -77,57 +88,136 @@ export function EditorPage({ docId }: { docId: string }): React.ReactElement {
     const container = host.current;
     if (container === null) return;
 
-    const doc = new Doc(replicaId(docId));
+    const clientId = replicaId(docId);
+    const store = indexedDbStore();
+    const key = replicaKey(docId, clientId);
+    let disposed = false;
     let view: EditorView | null = null;
+    let client: SyncClient | null = null;
+    let persistence: DocumentPersistence | null = null;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    const listeners: (() => void)[] = [];
 
-    const client = new SyncClient({
-      url: websocketUrl(),
-      docId,
-      doc,
-      // A ticket is single-use and short-lived, so it is fetched per connection attempt
-      // rather than once for the page.
-      getTicket: async () => (await api.wsTicket(docId)).ticket,
-      onPatches: (patches) => {
-        if (view !== null) applyRemotePatches(view, patches);
-      },
-      onPending: setPending,
-      onStatus: setStatus,
-      onRole: (granted) => {
-        setRole(granted);
-        if (view !== null) setEditable(view, granted !== 'viewer');
-      },
-      onError: (code, message) => {
-        setError(`${code}: ${message}`);
-      },
-    });
+    /**
+     * The stored replica is loaded before the socket opens.
+     *
+     * That order matters. The version vector in the handshake has to describe what this
+     * replica already holds, including the edits it made while offline. Connecting
+     * first would have the server send the whole document and only then discover that
+     * the client had its own work to contribute.
+     */
+    void store
+      .load(key)
+      .then((stored) => {
+        if (disposed) return;
 
-    view = new EditorView({
-      parent: container,
-      state: EditorState.create({
-        doc: doc.toString(),
-        extensions: [
-          lineNumbers(),
-          history(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
-          markdown(),
-          EditorView.lineWrapping,
-          collab({
-            doc,
-            onLocalUpdate: (update) => {
-              client.send(update);
-            },
+        let doc: Doc;
+        try {
+          doc = stored === null ? new Doc(clientId) : Doc.decodeState(stored, clientId);
+        } catch {
+          // A snapshot in an older format, or a corrupted one. Starting fresh loses the
+          // offline edits but not the document, which the server still has.
+          doc = new Doc(clientId);
+          void store.remove(key);
+        }
+
+        persistence = new DocumentPersistence({ store, key, encode: () => doc.encodeState() });
+
+        client = new SyncClient({
+          url: websocketUrl(),
+          docId,
+          doc,
+          getTicket: async () => (await api.wsTicket(docId)).ticket,
+          onPatches: (patches) => {
+            if (view !== null) applyRemotePatches(view, patches);
+            persistence?.schedule();
+          },
+          onStatus: setStatus,
+          onPending: setPending,
+          onRole: (granted) => {
+            setRole(granted);
+            if (view !== null) setEditable(view, granted !== 'viewer');
+          },
+          onPeers: (peers) => {
+            const resolved = resolvePeers(doc, peers);
+            setPeerCount(resolved.length);
+            if (view !== null) showPeerCursors(view, resolved);
+          },
+          onError: (code, message) => {
+            setError(`${code}: ${message}`);
+          },
+        });
+
+        view = new EditorView({
+          parent: container,
+          state: EditorState.create({
+            doc: doc.toString(),
+            extensions: [
+              lineNumbers(),
+              history(),
+              keymap.of([...defaultKeymap, ...historyKeymap]),
+              markdown(),
+              EditorView.lineWrapping,
+              peerCursors(),
+              collab({
+                doc,
+                onLocalUpdate: (update) => {
+                  client?.send(update);
+                  persistence?.schedule();
+                },
+                onSelection: (selection) => {
+                  client?.sendAwareness({
+                    user: { name: me.displayName, color: colorFor(me.id) },
+                    cursor: selectionToRefs(doc, selection),
+                  });
+                },
+              }),
+            ],
           }),
-        ],
-      }),
-    });
+        });
+        viewRef.current = view;
 
-    client.connect();
+        client.connect();
+        heartbeat = setInterval(() => {
+          client?.heartbeat();
+        }, HEARTBEAT_MS);
+
+        // A closing tab has milliseconds, not the hundred the debounce would wait.
+        const flush = (): void => {
+          void persistence?.flush();
+        };
+        const onVisibilityChange = (): void => {
+          if (document.visibilityState === 'hidden') flush();
+        };
+        addEventListener('pagehide', flush);
+        addEventListener('visibilitychange', onVisibilityChange);
+        listeners.push(
+          () => {
+            removeEventListener('pagehide', flush);
+          },
+          () => {
+            removeEventListener('visibilitychange', onVisibilityChange);
+          },
+        );
+      })
+      .catch(() => {
+        setError('could not open this document');
+      });
 
     return () => {
-      client.close();
+      disposed = true;
+      for (const remove of listeners) remove();
+      if (heartbeat !== null) clearInterval(heartbeat);
+      const closing = persistence;
+      void closing?.flush().finally(() => {
+        closing.dispose();
+        store.close();
+      });
+      client?.close();
       view?.destroy();
+      viewRef.current = null;
     };
-  }, [docId]);
+  }, [docId, me.displayName, me.id]);
 
   async function rename(next: string): Promise<void> {
     setTitle(next);
@@ -137,6 +227,25 @@ export function EditorPage({ docId }: { docId: string }): React.ReactElement {
       setError('could not rename the document');
     }
   }
+
+  /**
+   * Restores a version by editing the document into that shape.
+   *
+   * Dispatched through the editor rather than applied to the CRDT directly, so it takes
+   * exactly the path a typed edit takes — including the undo history, which means an
+   * accidental restore can be undone like anything else.
+   */
+  function restore(text: string): void {
+    const view = viewRef.current;
+    if (view === null) return;
+    const change = replacementFor(view.state.doc.toString(), text);
+    if (change === null) return;
+    view.dispatch({
+      changes: { from: change.at, to: change.at + change.remove, insert: change.insert },
+    });
+  }
+
+  const canEdit = role !== null && role !== 'viewer';
 
   return (
     <div className="editor-page">
@@ -156,19 +265,33 @@ export function EditorPage({ docId }: { docId: string }): React.ReactElement {
           value={title}
           placeholder="Untitled"
           data-testid="title"
-          readOnly={role === 'viewer'}
+          readOnly={!canEdit}
           onChange={(event) => setTitle(event.target.value)}
           onBlur={(event) => {
-            if (role !== 'viewer') void rename(event.target.value);
+            if (canEdit) void rename(event.target.value);
           }}
         />
 
         <div className="meta">
+          {peerCount > 0 && (
+            <span data-testid="peers">
+              {peerCount} other{peerCount === 1 ? '' : 's'}
+            </span>
+          )}
           {role !== null && <span data-testid="role">{role}</span>}
           <span className={`status status-${status}`} data-testid="status">
             {STATUS_LABEL[status]}
           </span>
           <span data-testid="pending">{pending > 0 ? `${String(pending)} unsaved` : 'Saved'}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setShowingHistory(true);
+            }}
+            data-testid="open-history"
+          >
+            History
+          </button>
           {role === 'owner' && (
             <button
               type="button"
@@ -196,6 +319,17 @@ export function EditorPage({ docId }: { docId: string }): React.ReactElement {
           documentId={docId}
           onClose={() => {
             setSharing(false);
+          }}
+        />
+      )}
+
+      {showingHistory && (
+        <VersionPanel
+          documentId={docId}
+          canEdit={canEdit}
+          onRestore={restore}
+          onClose={() => {
+            setShowingHistory(false);
           }}
         />
       )}

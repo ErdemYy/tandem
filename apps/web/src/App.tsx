@@ -62,7 +62,7 @@ export function App(): React.ReactElement {
 
   switch (route.name) {
     case 'document':
-      return <EditorPage docId={route.id} />;
+      return <EditorPage docId={route.id} me={me} />;
     case 'join':
       return (
         <main className="centred">

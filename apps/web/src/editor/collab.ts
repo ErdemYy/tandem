@@ -34,6 +34,8 @@ export function isRemote(update: ViewUpdate): boolean {
 export interface CollabOptions {
   readonly doc: Doc;
   readonly onLocalUpdate: (update: Update) => void;
+  /** Called when the caret or selection moves, for presence. */
+  readonly onSelection?: (selection: { anchor: number; head: number }) => void;
 }
 
 /**
@@ -44,13 +46,21 @@ export interface CollabOptions {
  */
 const editableCompartment = new Compartment();
 
-export function collab({ doc, onLocalUpdate }: CollabOptions): Extension {
+export function collab({ doc, onLocalUpdate, onSelection }: CollabOptions): Extension {
   return [
     ViewPlugin.define(() => ({
       update(viewUpdate: ViewUpdate) {
-        if (!viewUpdate.docChanged || isRemote(viewUpdate)) return;
-        for (const update of applyChangeSet(doc, viewUpdate.changes)) {
-          onLocalUpdate(update);
+        if (viewUpdate.docChanged && !isRemote(viewUpdate)) {
+          for (const update of applyChangeSet(doc, viewUpdate.changes)) {
+            onLocalUpdate(update);
+          }
+        }
+        // Reported after the document has been updated, so the anchors name characters
+        // the CRDT already knows about. A remote change moves the local caret's index
+        // without the user touching anything, and peers need to hear about that too.
+        if (viewUpdate.docChanged || viewUpdate.selectionSet) {
+          const range = viewUpdate.state.selection.main;
+          onSelection?.({ anchor: range.anchor, head: range.head });
         }
       },
     })),
