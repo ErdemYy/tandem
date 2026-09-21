@@ -105,6 +105,35 @@ replica's offline work, which is the one thing this project promises not to do.
 nothing: replica ids are minted per browser tab, and one tab opened once six months ago
 would hold the frontier at zero for ever.
 
+### What this does not yet make safe: more than one server instance
+
+Collection is correct for a single replica and for a set of replicas that exchange fully
+before collecting, which is what the property test drives and what it verifies. Wiring it
+into the cluster needs one more thing that does not exist yet.
+
+The frontier is a version vector, and a version vector tracks **inserts**: deletes consume
+no `seq` (ADR-0002). So an element can sit below the frontier while its deletion is a
+second old and most replicas have not heard of it. A live replica may still be holding
+that character visible and using it as an origin — which a property test showed in nine
+cases the moment the rule was tightened to assume otherwise.
+
+The consequence for a cluster is concrete. Instance A collects a character; instance B has
+not swept yet, accepts an operation that originates at it from a client whose delete is
+still in flight, and writes that operation to the log. A then reads the log and cannot
+place it.
+
+Two ways out, neither taken here:
+
+- **Give deletes their own sequence numbers**, so the version vector covers them and
+  "every replica has this deletion" becomes expressible. It is the real fix, and it
+  changes the CRDT and the wire format.
+- **Fall back on failure**: an instance that cannot place a logged operation reloads the
+  document from the log without collecting. Cheap to write, correct, and it turns a
+  correctness problem into a performance one.
+
+Until one of them is in, `collect` is not called from the server. The measurements below
+are the ceiling it makes available, not a saving the running system is taking.
+
 ## Consequences
 
 Measured on the traces, collecting with a frontier that covers everything — an upper
@@ -122,9 +151,9 @@ The text is identical in every case, which is checked rather than assumed.
   these traces, collected, it is below Yjs's — which keeps its own tombstones and offers
   no equivalent. That comparison is not like-for-like and should not be quoted as though
   it were.
-- **These are upper bounds.** A real frontier lags behind live replicas, so a busy
-  document collects less and collects late. What the live saving is has to be measured in
-  the running system, not inferred from here.
+- **These are upper bounds, and nothing is taking them yet.** A real frontier lags behind
+  live replicas, and the cluster caveat above means the server does not call `collect` at
+  all. What the live saving is has to be measured once it does.
 - **The size limit becomes reasonable.** 500,000 elements with collection is a limit on
   the living document rather than on its history.
 - **A stale replica now has a path that loses nothing**, but it is a text-level merge and

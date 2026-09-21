@@ -113,7 +113,18 @@ export const clientAwarenessMessageSchema = z.object({
   state: awarenessStateSchema.nullable(),
 });
 
-export const pingMessageSchema = z.object({ t: z.literal('ping') });
+/**
+ * Liveness, and the client's progress.
+ *
+ * `sv` rides along because tombstone collection needs a truthful lower bound on what
+ * every replica holds, and a long-lived connection would otherwise only ever report it
+ * once, at `join`. It is optional so that a client which has not been told about
+ * collection is still a valid client.
+ */
+export const pingMessageSchema = z.object({
+  t: z.literal('ping'),
+  sv: versionVectorSchema.optional(),
+});
 
 export const clientMessageSchema = z.discriminatedUnion('t', [
   joinMessageSchema,

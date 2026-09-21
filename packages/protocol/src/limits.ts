@@ -57,6 +57,15 @@ export const ERROR_CODES = {
   rateLimited: 'rate_limited',
   /** Something failed on the server. The client should reconnect. */
   internal: 'internal',
+  /**
+   * This replica's operations depend on characters that have been collected.
+   *
+   * It has been away long enough that the document moved past it, and its edits can no
+   * longer be placed — what collection discards is exactly the ordering information they
+   * need (ADR-0011). The work is not lost: the client starts a fresh replica and
+   * re-applies the difference between its text and the server's as a new edit.
+   */
+  staleReplica: 'stale_replica',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -74,4 +83,5 @@ export const CLOSE_CODES = {
   rateLimited: 4429,
   internal: 4500,
   shuttingDown: 4503,
+  staleReplica: 4410,
 } as const;

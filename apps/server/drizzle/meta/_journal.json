@@ -8,6 +8,13 @@
       "when": 1789911623073,
       "tag": "0000_productive_shaman",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1790026173146,
+      "tag": "0001_superb_toro",
+      "breakpoints": true
     }
   ]
 }

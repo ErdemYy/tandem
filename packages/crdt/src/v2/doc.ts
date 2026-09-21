@@ -134,6 +134,19 @@ export class DocV2 {
    * the test is exact rather than a heuristic.
    */
   #collectedBelow: VersionVector = {};
+
+  /**
+   * Records the frontier without collecting anything.
+   *
+   * Needed because the *refusal* rule has to be identical on every replica while
+   * collection itself happens whenever each one gets round to it. An instance that has
+   * learned the frontier refuses what it must, whether or not it has swept yet.
+   */
+  noteFrontier(stable: VersionVector): void {
+    for (const [client, seq] of Object.entries(stable)) {
+      this.#collectedBelow[client] = Math.max(this.#collectedBelow[client] ?? 0, seq);
+    }
+  }
   /** Elements collected so far. Reported, because the point of collecting is a number. */
   #collected = 0;
 
@@ -345,7 +358,7 @@ export class DocV2 {
       // Waiting is the right answer for a dependency that has not arrived. It is the
       // wrong answer for one that never will: the operation would sit in the pending
       // buffer for ever, counted by a metric nobody would connect to the cause.
-      if (this.#wasCollected(origin)) throw new CollectedOriginError(origin);
+      if (this.#isStaleOrigin(origin)) throw new CollectedOriginError(origin);
       return false;
     }
 
@@ -382,7 +395,7 @@ export class DocV2 {
     } else {
       const located = this.#locate(origin);
       if (located === null) {
-        if (this.#wasCollected(origin)) throw new CollectedOriginError(origin);
+        if (this.#isStaleOrigin(origin)) throw new CollectedOriginError(origin);
         throw new Error(
           `origin ${key(origin)} is missing: #integrateRun ran before its dependency`,
         );
@@ -551,16 +564,24 @@ export class DocV2 {
   }
 
   /**
-   * Whether a missing origin is missing because it was collected.
+   * Whether an origin is missing because it was collected.
    *
-   * The two reasons call for opposite responses. Above the collection frontier the
-   * character has simply not arrived and the operation waits. Below it, everything still
-   * alive is present, so a character that is absent was collected — and the operation
-   * can never be placed, because the ordering information it needs is exactly what
-   * collection discarded.
+   * Below the frontier everything still alive is present, so a character that is absent
+   * was collected — and the ordering information the operation needs went with it. Above
+   * the frontier the character is late rather than gone, and the operation waits as it
+   * always has.
+   *
+   * **Present-but-deleted is deliberately not treated as stale**, and the reason is a
+   * real limit rather than caution. The frontier is a version vector, and a version
+   * vector tracks inserts: deletes consume no `seq`, so an element can be below the
+   * frontier while its deletion is a second old and most replicas have not heard. A
+   * live replica can therefore still be holding it visible and using it as an origin,
+   * which a property test demonstrated in nine cases. Collecting safely across server
+   * instances needs deletes to be trackable too — see ADR-0011.
    */
-  #wasCollected(id: OpId): boolean {
-    return id.seq < (this.#collectedBelow[id.client] ?? 0);
+  #isStaleOrigin(id: OpId): boolean {
+    if (id.seq >= (this.#collectedBelow[id.client] ?? 0)) return false;
+    return this.#locate(id) === null;
   }
 
   // ------------------------------------------------------------- block management

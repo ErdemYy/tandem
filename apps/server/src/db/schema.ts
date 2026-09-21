@@ -144,8 +144,28 @@ export const docReplicas = pgTable(
       .notNull()
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * The last version vector this replica reported holding.
+     *
+     * A truthful lower bound, taken from what the replica itself says on `join` and on
+     * every ping. Tombstone collection takes the element-wise minimum across replicas,
+     * so anything optimistic here would collect characters somebody still has — which is
+     * the one failure this whole mechanism must not produce (ADR-0011).
+     */
+    versionVector: jsonb('version_vector').$type<Record<string, number>>().notNull().default({}),
+    /**
+     * When this replica last said anything.
+     *
+     * Replicas are minted per browser tab and never come back once the tab closes, so
+     * without this the frontier would be held at zero for ever by a tab opened once, in
+     * a document nobody has touched since.
+     */
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [primaryKey({ columns: [table.documentId, table.clientId] })],
+  (table) => [
+    primaryKey({ columns: [table.documentId, table.clientId] }),
+    index('doc_replicas_last_seen_idx').on(table.documentId, table.lastSeenAt),
+  ],
 );
 
 /**
