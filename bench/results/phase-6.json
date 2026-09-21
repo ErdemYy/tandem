@@ -1,0 +1,246 @@
+{
+  "traces": [
+    {
+      "trace": "sveltecomponent",
+      "patches": 19749,
+      "subject": "Tandem v0",
+      "timing": {
+        "medianMs": 3328.0021,
+        "minMs": 3064.4285,
+        "maxMs": 3628.2019,
+        "runs": 3
+      },
+      "encodedBytes": 143241,
+      "retainedHeap": 22375576,
+      "finalLength": 18451
+    },
+    {
+      "trace": "sveltecomponent",
+      "patches": 19749,
+      "subject": "Tandem v1",
+      "timing": {
+        "medianMs": 129.5741,
+        "minMs": 127.0046,
+        "maxMs": 137.6446,
+        "runs": 3
+      },
+      "encodedBytes": 143241,
+      "retainedHeap": 6173936,
+      "finalLength": 18451
+    },
+    {
+      "trace": "sveltecomponent",
+      "patches": 19749,
+      "subject": "Tandem v2",
+      "timing": {
+        "medianMs": 41.9367,
+        "minMs": 40.8254,
+        "maxMs": 42.6117,
+        "runs": 3
+      },
+      "encodedBytes": 143241,
+      "retainedHeap": 6812432,
+      "finalLength": 18451
+    },
+    {
+      "trace": "sveltecomponent",
+      "patches": 19749,
+      "subject": "Yjs",
+      "timing": {
+        "medianMs": 67.1744,
+        "minMs": 66.9065,
+        "maxMs": 76.4654,
+        "runs": 3
+      },
+      "encodedBytes": 98060,
+      "retainedHeap": 1332840,
+      "finalLength": 18451
+    },
+    {
+      "trace": "rustcode",
+      "patches": 20000,
+      "subject": "Tandem v0",
+      "timing": {
+        "medianMs": 9963.8628,
+        "minMs": 7939.2576,
+        "maxMs": 10447.2063,
+        "runs": 3
+      },
+      "encodedBytes": 152737,
+      "retainedHeap": 21691360,
+      "finalLength": 60187
+    },
+    {
+      "trace": "rustcode",
+      "patches": 20000,
+      "subject": "Tandem v1",
+      "timing": {
+        "medianMs": 169.2723,
+        "minMs": 161.173,
+        "maxMs": 181.4112,
+        "runs": 3
+      },
+      "encodedBytes": 152737,
+      "retainedHeap": 3789776,
+      "finalLength": 60187
+    },
+    {
+      "trace": "rustcode",
+      "patches": 20000,
+      "subject": "Tandem v2",
+      "timing": {
+        "medianMs": 29.7797,
+        "minMs": 28.0471,
+        "maxMs": 33.115,
+        "runs": 3
+      },
+      "encodedBytes": 152737,
+      "retainedHeap": 4393800,
+      "finalLength": 60187
+    },
+    {
+      "trace": "rustcode",
+      "patches": 20000,
+      "subject": "Yjs",
+      "timing": {
+        "medianMs": 67.621,
+        "minMs": 66.7075,
+        "maxMs": 69.3073,
+        "runs": 3
+      },
+      "encodedBytes": 148585,
+      "retainedHeap": 1407584,
+      "finalLength": 60187
+    },
+    {
+      "trace": "seph-blog1",
+      "patches": 20000,
+      "subject": "Tandem v0",
+      "timing": {
+        "medianMs": 1275.7322,
+        "minMs": 1265.019,
+        "maxMs": 1305.0122,
+        "runs": 3
+      },
+      "encodedBytes": 46663,
+      "retainedHeap": 5739032,
+      "finalLength": 17497
+    },
+    {
+      "trace": "seph-blog1",
+      "patches": 20000,
+      "subject": "Tandem v1",
+      "timing": {
+        "medianMs": 64.981,
+        "minMs": 64.5688,
+        "maxMs": 71.1802,
+        "runs": 3
+      },
+      "encodedBytes": 46663,
+      "retainedHeap": 1147208,
+      "finalLength": 17497
+    },
+    {
+      "trace": "seph-blog1",
+      "patches": 20000,
+      "subject": "Tandem v2",
+      "timing": {
+        "medianMs": 15.6342,
+        "minMs": 14.9998,
+        "maxMs": 16.1701,
+        "runs": 3
+      },
+      "encodedBytes": 46663,
+      "retainedHeap": 1395040,
+      "finalLength": 17497
+    },
+    {
+      "trace": "seph-blog1",
+      "patches": 20000,
+      "subject": "Yjs",
+      "timing": {
+        "medianMs": 58.297,
+        "minMs": 58.0542,
+        "maxMs": 60.6725,
+        "runs": 3
+      },
+      "encodedBytes": 52249,
+      "retainedHeap": 617552,
+      "finalLength": 17497
+    },
+    {
+      "trace": "automerge-paper",
+      "patches": 20000,
+      "subject": "Tandem v0",
+      "timing": {
+        "medianMs": 696.7111,
+        "minMs": 692.6105,
+        "maxMs": 706.3473,
+        "runs": 3
+      },
+      "encodedBytes": 25546,
+      "retainedHeap": 3602888,
+      "finalLength": 14302
+    },
+    {
+      "trace": "automerge-paper",
+      "patches": 20000,
+      "subject": "Tandem v1",
+      "timing": {
+        "medianMs": 97.3959,
+        "minMs": 94.9785,
+        "maxMs": 106.6331,
+        "runs": 3
+      },
+      "encodedBytes": 25546,
+      "retainedHeap": 725224,
+      "finalLength": 14302
+    },
+    {
+      "trace": "automerge-paper",
+      "patches": 20000,
+      "subject": "Tandem v2",
+      "timing": {
+        "medianMs": 11.8548,
+        "minMs": 11.7148,
+        "maxMs": 14.6856,
+        "runs": 3
+      },
+      "encodedBytes": 25546,
+      "retainedHeap": 1026576,
+      "finalLength": 14302
+    },
+    {
+      "trace": "automerge-paper",
+      "patches": 20000,
+      "subject": "Yjs",
+      "timing": {
+        "medianMs": 63.3899,
+        "minMs": 63.3067,
+        "maxMs": 64.5656,
+        "runs": 3
+      },
+      "encodedBytes": 31699,
+      "retainedHeap": 376760,
+      "finalLength": 14302
+    }
+  ],
+  "merges": [
+    ["same-position", "1000", "Tandem v0", "11 ms", "94k/s"],
+    ["same-position", "1000", "Tandem v1", "10 ms", "98k/s"],
+    ["same-position", "1000", "Tandem v2", "11 ms", "95k/s"],
+    ["same-position", "1000", "Yjs", "63 ms", "16k/s"],
+    ["same-position", "10000", "Tandem v0", "953 ms", "10k/s"],
+    ["same-position", "10000", "Tandem v1", "902 ms", "11k/s"],
+    ["same-position", "10000", "Tandem v2", "937 ms", "11k/s"],
+    ["same-position", "10000", "Yjs", "8423 ms", "1k/s"],
+    ["separate-regions", "1000", "Tandem v0", "3 ms", "324k/s"],
+    ["separate-regions", "1000", "Tandem v1", "0.07 ms", "15.2M/s"],
+    ["separate-regions", "1000", "Tandem v2", "0.07 ms", "14.0M/s"],
+    ["separate-regions", "1000", "Yjs", "0.03 ms", "34.6M/s"],
+    ["separate-regions", "10000", "Tandem v0", "297 ms", "34k/s"],
+    ["separate-regions", "10000", "Tandem v1", "0.42 ms", "23.6M/s"],
+    ["separate-regions", "10000", "Tandem v2", "0.42 ms", "24.0M/s"],
+    ["separate-regions", "10000", "Yjs", "0.04 ms", "261.1M/s"]
+  ]
+}

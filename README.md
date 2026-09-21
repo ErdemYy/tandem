@@ -4,11 +4,11 @@ A real-time collaborative text editor built on a sequence CRDT written from scra
 no Yjs, no Automerge in the core. Multiple people edit the same document at the same
 time, keep working offline, and every replica converges on the same text.
 
-> **Status: Phase 5 of 7.** The editor works offline, shows where everyone else's
-> cursor is, and keeps a version history you can restore from. It now runs as three
-> instances behind a load balancer, with metrics and structured logs. What is left is
-> measuring it and hardening it. The full roadmap is in
-> [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
+> **Status: Phase 6 of 7.** The editor works offline, shows where everyone else's
+> cursor is, keeps a version history, and runs as three instances behind a load balancer
+> with metrics and structured logs. The CRDT has been optimised twice and measured
+> against Yjs on real editing traces. What is left is hardening and presentation. The
+> full roadmap is in [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md).
 
 ## Why this exists
 
@@ -20,6 +20,11 @@ on real editing traces.
 Where that stands today: 100,000 runs per property, 20,500 simulator seeds with 20%
 message loss, reordering, duplication and replicas dropping offline — no divergence.
 See [`packages/crdt`](packages/crdt) and [`packages/sim`](packages/sim).
+
+It is also measured. Replaying real editing traces, the optimised implementation is
+between parity and five times faster than Yjs on time, within 3× on snapshot size, and
+**five to eleven times worse on memory** — which is written down in
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) rather than left out.
 
 ## Quick start
 
@@ -66,6 +71,7 @@ bench/        CRDT benchmarks, including the Yjs comparison
 deploy/       Compose stack, Dockerfiles, Caddy, Prometheus and Grafana
 docs/
   PROJECT_PLAN.md   The full seven-phase plan
+  BENCHMARKS.md     Measured results, including the unflattering ones
   adr/              Architecture Decision Records
 ```
 
@@ -83,8 +89,8 @@ browser and on the server. ESLint enforces this, and the rules are covered by CI
 | 3     | Auth, documents, authorization, Postgres persistence  | ✅ done |
 | 4     | Offline, presence, version history, undo              | ✅ done |
 | 5     | Horizontal scaling, observability, deployment         | ✅ done |
-| 6     | Performance (v1/v2), benchmarks, load testing         | next    |
-| 7     | Hardening, documentation, demo                        |         |
+| 6     | Performance (v1/v2), benchmarks, load testing         | ✅ done |
+| 7     | Hardening, documentation, demo                        | next    |
 
 ## Running the whole stack
 
@@ -106,6 +112,16 @@ how the cluster is actually verified:
 ```bash
 E2E_BASE_URL=http://localhost pnpm test:e2e
 ```
+
+## Benchmarks and load tests
+
+```bash
+pnpm bench            # CRDT against Yjs on real editing traces
+```
+
+Traces are downloaded on first use. The load tests need the compose stack running and
+are described in [`deploy/k6/README.md`](deploy/k6/README.md); results from both are in
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ## License
 

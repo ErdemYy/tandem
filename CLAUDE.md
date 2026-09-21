@@ -14,7 +14,8 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
 - `pnpm lint` / `pnpm typecheck` / `pnpm format` / `pnpm format:check`
 - `pnpm routing:test` self-test for the task classifier in `.claude/hooks/`
 - `pnpm build` build every package
-- `pnpm bench` CRDT benchmarks (`bench/`)
+- `pnpm bench` CRDT benchmarks against Yjs on real editing traces (`bench/`). Traces are
+  downloaded on first use into `bench/traces/`, which is git-ignored.
 - `docker compose up -d postgres redis` local backing services
 - `docker compose -f deploy/compose.yml up --build` the full stack: three server
   instances behind Caddy, plus Prometheus and Grafana
@@ -57,7 +58,12 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
   (context, decision, consequences).
 - Do not weaken or delete a failing test to make CI pass. If a test is wrong, explain
   why first.
-- Performance claims must be backed by a reproducible benchmark in `bench/`.
+- Performance claims must be backed by a reproducible benchmark in `bench/`, and the
+  result goes in `docs/BENCHMARKS.md` as measured — including when it is unflattering.
+- `packages/crdt` has three implementations: `reference/` (v0) is the slow, obviously
+  correct one, and `v1/` and `v2/` are optimisations of it. Any change to an optimised
+  version must still pass `optimised.testkit.ts`, which drives it and v0 through the same
+  script and requires identical output. Never "fix" a divergence by changing v0.
 - Ask before changing the CRDT algorithm, the wire protocol, or the DB schema after Phase 3.
 
 ## Model routing

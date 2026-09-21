@@ -116,6 +116,15 @@ export default tseslint.config(
   // Config files and plain scripts: no type information available, so keep the
   // untyped rule set rather than pretending otherwise.
   {
+    // The k6 load scripts. They run inside k6's own runtime, which supplies these two
+    // globals and resolves the `k6/...` imports itself, so they are declared rather than
+    // the whole directory being excluded — they are real code and deserve the linter.
+    files: ['deploy/k6/**/*.js'],
+    languageOptions: {
+      globals: { __ENV: 'readonly', __VU: 'readonly', __ITER: 'readonly', console: 'readonly' },
+    },
+  },
+  {
     files: [
       '*.js',
       '*.mjs',
