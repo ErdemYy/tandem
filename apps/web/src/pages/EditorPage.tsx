@@ -1,4 +1,3 @@
-import { Doc } from '@tandem/crdt';
 import { markdown } from '@codemirror/lang-markdown';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { EditorState } from '@codemirror/state';
@@ -8,9 +7,15 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api, type Me, type Role } from '../api/client.js';
 import { applyRemotePatches, collab, setEditable } from '../editor/collab.js';
-import { DocumentPersistence, indexedDbStore, replicaKey } from '../offline/store.js';
+import {
+  DocumentPersistence,
+  indexedDbStore,
+  localStorageJournal,
+  replicaKey,
+} from '../offline/store.js';
 import { colorFor, resolvePeers, selectionToRefs } from '../presence/anchors.js';
 import { peerCursors, showPeerCursors } from '../presence/cursors.js';
+import { restoreReplica } from '../offline/restore.js';
 import { navigate } from '../routing.js';
 import { SyncClient, type ConnectionStatus } from '../sync/client.js';
 import { ShareDialog } from '../ui/ShareDialog.js';
@@ -90,6 +95,7 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
 
     const clientId = replicaId(docId);
     const store = indexedDbStore();
+    const journal = localStorageJournal();
     const key = replicaKey(docId, clientId);
     let disposed = false;
     let view: EditorView | null = null;
@@ -111,17 +117,19 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
       .then((stored) => {
         if (disposed) return;
 
-        let doc: Doc;
-        try {
-          doc = stored === null ? new Doc(clientId) : Doc.decodeState(stored, clientId);
-        } catch {
-          // A snapshot in an older format, or a corrupted one. Starting fresh loses the
-          // offline edits but not the document, which the server still has.
-          doc = new Doc(clientId);
-          void store.remove(key);
-        }
+        const journalled = journal.read(key);
+        const doc = restoreReplica(clientId, [stored, journalled]);
 
-        persistence = new DocumentPersistence({ store, key, encode: () => doc.encodeState() });
+        persistence = new DocumentPersistence({
+          store,
+          journal,
+          key,
+          encode: () => doc.encodeState(),
+        });
+        // The journal held something the snapshot did not, so the snapshot is behind.
+        // Writing once now settles that and clears the journal again; leaving it would
+        // mean carrying the same few keystrokes forward for the life of the replica.
+        if (journalled !== null) persistence.schedule();
 
         client = new SyncClient({
           url: websocketUrl(),
@@ -182,9 +190,10 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
           client?.heartbeat();
         }, HEARTBEAT_MS);
 
-        // A closing tab has milliseconds, not the hundred the debounce would wait.
+        // A closing tab has milliseconds, not the hundred the debounce would wait — and
+        // not enough of them to finish an IndexedDB write either, hence the sync path.
         const flush = (): void => {
-          void persistence?.flush();
+          persistence?.flushSync();
         };
         const onVisibilityChange = (): void => {
           if (document.visibilityState === 'hidden') flush();

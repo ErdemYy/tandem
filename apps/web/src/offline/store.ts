@@ -102,8 +102,73 @@ export function indexedDbStore(name: string = DB_NAME): SnapshotStore {
   };
 }
 
+/**
+ * A store that can be written to during `pagehide`.
+ *
+ * IndexedDB cannot: its writes are asynchronous, and a page that is unloading takes its
+ * pending transactions with it. `localStorage` is synchronous, so the write has either
+ * happened or not by the time the call returns. It is only ever used as a last-gasp
+ * journal for the handful of keystrokes the debounce has not written yet, which is why
+ * holding the state as base64 in a 5 MB store is affordable.
+ */
+export interface JournalStore {
+  read: (key: string) => Uint8Array | null;
+  write: (key: string, bytes: Uint8Array) => void;
+  clear: (key: string) => void;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function fromBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/**
+ * `localStorage`-backed journal.
+ *
+ * Every call can fail — private browsing refuses storage, and the quota is small enough
+ * that a large document will genuinely not fit. A failure costs the last few keystrokes
+ * before an abrupt close, which is exactly where this started, so it is not worth
+ * taking the page down for.
+ */
+export function localStorageJournal(prefix = 'tandem.journal.'): JournalStore {
+  return {
+    read: (key) => {
+      try {
+        const stored = localStorage.getItem(prefix + key);
+        return stored === null ? null : fromBase64(stored);
+      } catch {
+        return null;
+      }
+    },
+    write: (key, bytes) => {
+      try {
+        localStorage.setItem(prefix + key, toBase64(bytes));
+      } catch {
+        /* out of quota, or storage refused */
+      }
+    },
+    clear: (key) => {
+      try {
+        localStorage.removeItem(prefix + key);
+      } catch {
+        /* nothing to do about it */
+      }
+    },
+  };
+}
+
 export interface PersistenceOptions {
   readonly store: SnapshotStore;
+  /** Written synchronously when the page is going away. Optional; see `flushSync`. */
+  readonly journal?: JournalStore;
   readonly key: string;
   /** Produces the bytes to store. Called only when a write is actually due. */
   readonly encode: () => Uint8Array;
@@ -117,8 +182,9 @@ export interface PersistenceOptions {
  * Writes the replica's state after edits settle.
  *
  * Debounced because encoding a document is not free and a keystroke does not need its
- * own write. The debounce is what makes `flush` necessary: a tab that is closing has
- * milliseconds, not the hundred the debounce would otherwise wait.
+ * own write. The debounce is what makes the two flush methods necessary: a tab that is
+ * closing has milliseconds, not the hundred the debounce would otherwise wait — and, as
+ * ADR-0008 records, an unloading page does not get to finish an IndexedDB write at all.
  */
 export class DocumentPersistence {
   readonly #options: Required<Pick<PersistenceOptions, 'debounceMs'>> & PersistenceOptions;
@@ -127,6 +193,10 @@ export class DocumentPersistence {
   #disposed = false;
   /** Whether anything has changed since the last write. */
   #dirty = false;
+  /** Counts changes, so a completed write can tell whether it overtook the journal. */
+  #revision = 0;
+  /** The revision the journal currently holds, or -1 when it holds nothing. */
+  #journalled = -1;
 
   constructor(options: PersistenceOptions) {
     this.#options = { debounceMs: 100, ...options };
@@ -136,6 +206,7 @@ export class DocumentPersistence {
   schedule(): void {
     if (this.#disposed) return;
     this.#dirty = true;
+    this.#revision += 1;
     if (this.#timer !== null) return;
     const setTimer = this.#options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.#timer = setTimer(() => {
@@ -145,7 +216,7 @@ export class DocumentPersistence {
   }
 
   /**
-   * Writes now, without waiting for the debounce — what a closing tab does.
+   * Writes now, without waiting for the debounce.
    *
    * A flush with nothing to write does nothing. The page flushes on every
    * `visibilitychange`, and most of those follow no edit at all.
@@ -155,11 +226,40 @@ export class DocumentPersistence {
     this.#cancelTimer();
     this.#dirty = false;
     const run = this.#writing.then(async () => {
+      // Read at encode time, not at call time: the writes are chained, so by the time
+      // this one runs the journal may hold something newer than it is about to store.
+      const revision = this.#revision;
       await this.#options.store.save(this.#options.key, this.#options.encode());
+      if (revision >= this.#journalled) {
+        this.#options.journal?.clear(this.#options.key);
+        this.#journalled = -1;
+      }
     });
     // Keep the chain alive after a failure, or every later write inherits the rejection.
     this.#writing = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * What a closing tab does.
+   *
+   * `flush` is not enough on its own, which is the whole reason this exists. It starts
+   * an IndexedDB transaction, and a page that is unloading is torn down before that
+   * transaction commits — so the edits of the last debounce interval are simply lost.
+   * Measured at roughly two keystrokes; see ADR-0008.
+   *
+   * The journal write is synchronous, so it has either happened or not by the time this
+   * returns. The asynchronous write is still started, because it usually does land and
+   * it is what clears the journal again.
+   */
+  flushSync(): void {
+    if (this.#disposed || !this.#dirty) return;
+    const journal = this.#options.journal;
+    if (journal !== undefined) {
+      this.#journalled = this.#revision;
+      journal.write(this.#options.key, this.#options.encode());
+    }
+    void this.flush();
   }
 
   dispose(): void {
