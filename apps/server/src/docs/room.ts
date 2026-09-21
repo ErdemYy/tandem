@@ -1,36 +1,108 @@
-import { Doc, type Update, type VersionVector } from '@tandem/crdt';
+import type { Doc, Update, VersionVector } from '@tandem/crdt';
+
+import type { DocumentStore } from './store.js';
 
 /**
  * One document held in memory, plus the connections currently editing it.
  *
- * The server keeps its own replica of every open document rather than relaying opaque
- * bytes. That is what lets it answer a reconnecting client's version vector with
- * exactly what that client is missing, and it is only affordable because the CRDT is
- * the same code on both sides (ADR-0001).
+ * The server keeps its own CRDT replica rather than relaying opaque bytes. That is what
+ * lets it answer a reconnecting client's version vector with exactly what that client is
+ * missing, and it is only affordable because the CRDT is the same code on both sides.
  *
- * Phase 2 keeps rooms purely in memory: a restart loses everything. Persistence is
- * Phase 3, and the room's interface is shaped so that adding it does not change callers.
+ * The write path follows PROJECT_PLAN.md section 8.2: integrate into memory, batch the
+ * operations that actually took effect, write them in one transaction, and only then
+ * acknowledge the sender and broadcast to everyone else.
  */
 
 /** A connection's view from the room's side. Kept minimal so tests can stand one up. */
 export interface RoomMember {
   readonly clientId: string;
   readonly send: (update: Update) => void;
+  readonly ack: (mid: number) => void;
+  readonly fail: (message: string) => void;
+}
+
+export interface RoomOptions {
+  /** How long to accumulate operations before writing them. */
+  readonly flushMs?: number;
+  /** Write immediately once this many operations are waiting. */
+  readonly flushOps?: number;
+  /** Write a compaction snapshot after this many operations. */
+  readonly snapshotEvery?: number;
+}
+
+interface BatchEntry {
+  readonly origin: RoomMember;
+  readonly update: Update;
+}
+
+interface Waiter {
+  readonly member: RoomMember;
+  readonly mid: number;
+}
+
+const DEFAULTS = { flushMs: 20, flushOps: 100, snapshotEvery: 5000 } as const;
+
+function countOps(update: Update): number {
+  return update.inserts.length + update.deletes.length;
+}
+
+function mergeExcept(entries: readonly BatchEntry[], exclude: RoomMember): Update {
+  const inserts = [];
+  const deletes = [];
+  for (const entry of entries) {
+    if (entry.origin === exclude) continue;
+    inserts.push(...entry.update.inserts);
+    deletes.push(...entry.update.deletes);
+  }
+  return { inserts, deletes };
 }
 
 export class DocRoom {
   readonly docId: string;
-
-  /** The server's own replica. It has a client id because it is a replica like any other. */
   readonly doc: Doc;
 
-  #members = new Set<RoomMember>();
-  #lastActivity: number;
+  readonly #store: DocumentStore;
+  readonly #options: Required<RoomOptions>;
+  readonly #members = new Set<RoomMember>();
 
-  constructor(docId: string, serverId: string, now: () => number = Date.now) {
+  #lastActivity = Date.now();
+  /** Highest `global_seq` this room has written or replayed. The anti-entropy cursor. */
+  #lastGlobalSeq: number;
+  #lastSnapshotSeq: number;
+
+  #batch: BatchEntry[] = [];
+  #waiters: Waiter[] = [];
+  #flushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Serialises flushes, so two writes never interleave their counter bumps. */
+  #flushing: Promise<void> = Promise.resolve();
+
+  private constructor(
+    docId: string,
+    doc: Doc,
+    store: DocumentStore,
+    lastGlobalSeq: number,
+    lastSnapshotSeq: number,
+    options: RoomOptions,
+  ) {
     this.docId = docId;
-    this.doc = new Doc(`server:${serverId}:${docId}`);
-    this.#lastActivity = now();
+    this.doc = doc;
+    this.#store = store;
+    this.#lastGlobalSeq = lastGlobalSeq;
+    this.#lastSnapshotSeq = lastSnapshotSeq;
+    this.#options = { ...DEFAULTS, ...options };
+  }
+
+  /** Rebuilds the room from the newest snapshot plus everything after it. */
+  static async load(
+    docId: string,
+    replicaId: string,
+    store: DocumentStore,
+    options: RoomOptions = {},
+  ): Promise<DocRoom> {
+    const loaded = await store.load(docId, replicaId);
+    const snapshotSeq = await store.latestSnapshotSeq(docId);
+    return new DocRoom(docId, loaded.doc, store, loaded.lastGlobalSeq, snapshotSeq, options);
   }
 
   get memberCount(): number {
@@ -41,6 +113,19 @@ export class DocRoom {
     return this.#lastActivity;
   }
 
+  get lastGlobalSeq(): number {
+    return this.#lastGlobalSeq;
+  }
+
+  /** Operations still waiting for a dependency. Should return to zero. */
+  get pendingCount(): number {
+    return this.doc.pendingCount;
+  }
+
+  get unflushedOps(): number {
+    return this.#batch.reduce((total, entry) => total + countOps(entry.update), 0);
+  }
+
   join(member: RoomMember): void {
     this.#members.add(member);
     this.#lastActivity = Date.now();
@@ -49,6 +134,9 @@ export class DocRoom {
   leave(member: RoomMember): void {
     this.#members.delete(member);
     this.#lastActivity = Date.now();
+    // Anything this member was waiting on will never be acknowledged, but the
+    // operations themselves are already integrated and will still be written.
+    this.#waiters = this.#waiters.filter((waiter) => waiter.member !== member);
   }
 
   /** Everything the holder of `since` has not seen, plus the full delete set. */
@@ -57,48 +145,117 @@ export class DocRoom {
   }
 
   /**
-   * Integrates a client's update and fans out whatever actually landed.
+   * Integrates a client's update and queues it for the next write.
    *
-   * Two details that matter:
+   * The sender is acknowledged only once the batch has committed, because until then
+   * the edit would not survive a restart and an ack would be a promise the server
+   * cannot keep. Peers hear about it at the same moment, for the same reason.
    *
-   * The broadcast carries the *re-serialised* effect (`updateSince` against the version
-   * vector taken before integrating), not the bytes the client sent. A client can send
-   * an operation the server already has, or one that is causally blocked and therefore
-   * did not take effect yet; forwarding the raw message would spread work that changes
-   * nothing, and in the blocked case would spread an operation the other peers cannot
-   * apply either.
-   *
-   * The sender is excluded. It already has these operations — it produced them — and
-   * echoing them back is how an editor ends up applying its own keystrokes twice.
+   * What goes into the batch is the *effect* on the server's replica, not the bytes the
+   * client sent: a causally blocked operation has not taken effect and must not become
+   * durable, or a replay would hand it back and it would block again.
    */
-  applyFromMember(member: RoomMember, update: Update): { effective: Update; broadcast: boolean } {
+  submit(member: RoomMember, update: Update, mid: number): void {
     const before = this.doc.versionVector();
     const deletedBefore = this.doc.deletedCount;
 
     this.doc.applyUpdate(update);
     this.#lastActivity = Date.now();
 
-    // Inserts come from the document rather than from the message, so an operation that
-    // is causally blocked — and therefore has not taken effect here — is not passed on
-    // to peers who could not apply it either.
-    //
-    // Deletes are forwarded as the client sent them. `updateSince` would report the
-    // document's *entire* delete set, which grows without bound; the incoming ranges are
-    // bounded by the message size and are idempotent, so re-sending a known one is free.
     const inserts = this.doc.updateSince(before).inserts;
+    // `updateSince` reports the document's whole delete set, which grows without bound.
+    // The client's own ranges are bounded by the message size and are idempotent.
     const deletesLanded = this.doc.deletedCount > deletedBefore;
     const effective: Update = { inserts, deletes: deletesLanded ? update.deletes : [] };
 
-    if (inserts.length === 0 && !deletesLanded) return { effective, broadcast: false };
-
-    for (const other of this.#members) {
-      if (other !== member) other.send(effective);
+    if (inserts.length > 0 || deletesLanded) {
+      this.#batch.push({ origin: member, update: effective });
     }
-    return { effective, broadcast: true };
+    this.#waiters.push({ member, mid });
+
+    if (this.unflushedOps >= this.#options.flushOps) {
+      void this.flush();
+    } else {
+      this.#scheduleFlush();
+    }
   }
 
-  /** Operations still waiting for a dependency. Should return to zero; a metric in Phase 5. */
-  get pendingCount(): number {
-    return this.doc.pendingCount;
+  #scheduleFlush(): void {
+    if (this.#flushTimer !== null) return;
+    this.#flushTimer = setTimeout(() => {
+      this.#flushTimer = null;
+      void this.flush();
+    }, this.#options.flushMs);
+    this.#flushTimer.unref?.();
+  }
+
+  /**
+   * Writes the batch, then acknowledges and broadcasts.
+   *
+   * Flushes are chained rather than run concurrently. Two overlapping writes to the same
+   * document would both bump the counter and both be correct, but the second would be
+   * blocked on the first's row lock anyway — queueing here keeps that contention out of
+   * the database.
+   */
+  async flush(): Promise<void> {
+    const run = this.#flushing.then(async () => {
+      if (this.#flushTimer !== null) {
+        clearTimeout(this.#flushTimer);
+        this.#flushTimer = null;
+      }
+
+      const entries = this.#batch;
+      const waiters = this.#waiters;
+      if (entries.length === 0 && waiters.length === 0) return;
+      this.#batch = [];
+      this.#waiters = [];
+
+      const merged: Update = {
+        inserts: entries.flatMap((entry) => entry.update.inserts),
+        deletes: entries.flatMap((entry) => entry.update.deletes),
+      };
+
+      try {
+        if (countOps(merged) > 0) {
+          const written = await this.#store.persist(this.docId, merged);
+          this.#lastGlobalSeq = Math.max(this.#lastGlobalSeq, written.lastGlobalSeq);
+        }
+      } catch (error) {
+        // The operations are integrated in memory but not durable. Telling the senders
+        // is the only honest thing to do: they still hold the edits and will resend
+        // them when they reconnect.
+        for (const waiter of waiters) waiter.member.fail('could not persist your changes');
+        throw error;
+      }
+
+      for (const waiter of waiters) waiter.member.ack(waiter.mid);
+      for (const member of this.#members) {
+        const forMember = mergeExcept(entries, member);
+        if (countOps(forMember) > 0) member.send(forMember);
+      }
+
+      await this.#maybeSnapshot();
+    });
+
+    // Keep the chain alive even when this flush failed, or every later flush would
+    // inherit the rejection.
+    this.#flushing = run.catch(() => undefined);
+    return run;
+  }
+
+  async #maybeSnapshot(): Promise<void> {
+    if (this.#lastGlobalSeq - this.#lastSnapshotSeq < this.#options.snapshotEvery) return;
+    const upTo = this.#lastGlobalSeq;
+    const written = await this.#store.writeSnapshot(this.docId, this.doc, upTo);
+    if (written) this.#lastSnapshotSeq = upTo;
+  }
+
+  /** Writes a snapshot unconditionally. Used when the room is about to be evicted. */
+  async snapshotNow(): Promise<boolean> {
+    await this.flush();
+    if (this.#lastGlobalSeq <= this.#lastSnapshotSeq) return false;
+    const written = await this.#store.writeSnapshot(this.docId, this.doc, this.#lastGlobalSeq);
+    if (written) this.#lastSnapshotSeq = this.#lastGlobalSeq;
+    return written;
   }
 }

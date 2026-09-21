@@ -91,6 +91,14 @@ export const joinMessageSchema = z.object({
   docId: z.string().min(1).max(128),
   clientId,
   sv: versionVectorSchema,
+  /**
+   * A short-lived, single-use ticket from `POST /ws-ticket`.
+   *
+   * A browser cannot set headers on a WebSocket handshake, and relying on the cookie
+   * alone would let any site open a socket with the user's ambient credentials. The
+   * ticket is obtained over ordinary HTTP, where the CSRF origin check applies.
+   */
+  ticket: z.string().min(16).max(128),
 });
 
 export const clientUpdateMessageSchema = z.object({

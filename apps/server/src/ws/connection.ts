@@ -7,11 +7,12 @@ import {
   encodeServerMessage,
   parseClientMessage,
   type ErrorCode,
+  type JoinMessage,
+  type Role,
   type ServerMessage,
 } from '@tandem/protocol';
 
-import type { DocRoom } from '../docs/room.js';
-import type { RoomMember } from '../docs/room.js';
+import type { DocRoom, RoomMember } from '../docs/room.js';
 
 /**
  * The per-connection state machine.
@@ -26,10 +27,23 @@ export interface Socket {
   readonly close: (code: number, reason: string) => void;
 }
 
+/** What a successful ticket redemption proves about a connection. */
+export interface Authorisation {
+  readonly userId: string;
+  readonly documentId: string;
+  readonly role: Role;
+}
+
 export interface ConnectionDeps {
-  /** Resolves the room for a document, creating it if necessary. */
-  readonly openRoom: (docId: string) => DocRoom;
-  /** Called when the connection ends, so the gateway can drop the room if it is empty. */
+  /**
+   * Redeems a ticket and claims the replica id for the user it names.
+   *
+   * Returns null when the ticket is unknown, expired, for a different document, or when
+   * the replica id already belongs to somebody else.
+   */
+  readonly authorise: (join: JoinMessage) => Promise<Authorisation | null>;
+  /** Resolves the room for a document, loading it from storage if necessary. */
+  readonly openRoom: (documentId: string) => Promise<DocRoom>;
   readonly onClose?: (connection: Connection) => void;
   /** Injected so tests can drive time instead of waiting for it. */
   readonly now?: () => number;
@@ -64,14 +78,18 @@ class TokenBucket {
 }
 
 export class Connection implements RoomMember {
-  #socket: Socket;
-  #deps: ConnectionDeps;
-  #now: () => number;
-  #bucket: TokenBucket;
+  readonly #socket: Socket;
+  readonly #deps: ConnectionDeps;
+  readonly #now: () => number;
+  readonly #bucket: TokenBucket;
 
   #room: DocRoom | null = null;
   #clientId = '';
+  #role: Role | null = null;
+  #userId: string | null = null;
   #closed = false;
+  /** Guards against a second `join` racing the first one's await. */
+  #joining = false;
 
   constructor(socket: Socket, deps: ConnectionDeps) {
     this.#socket = socket;
@@ -84,20 +102,35 @@ export class Connection implements RoomMember {
     return this.#clientId;
   }
 
+  get userId(): string | null {
+    return this.#userId;
+  }
+
+  get role(): Role | null {
+    return this.#role;
+  }
+
   get docId(): string | null {
     return this.#room?.docId ?? null;
   }
 
-  get joined(): boolean {
-    return this.#room !== null;
-  }
+  // --------------------------------------------------------------- RoomMember
 
-  /** Part of `RoomMember`: how the room pushes other people's edits to this client. */
   send(update: Update): void {
     this.#send({ t: 'update', update });
   }
 
-  handleMessage(raw: string): void {
+  ack(mid: number): void {
+    this.#send({ t: 'ack', mid });
+  }
+
+  fail(message: string): void {
+    this.#fail(ERROR_CODES.internal, message, CLOSE_CODES.internal);
+  }
+
+  // ------------------------------------------------------------------ messages
+
+  async handleMessage(raw: string): Promise<void> {
     if (this.#closed) return;
 
     if (!this.#bucket.take(this.#now())) {
@@ -114,38 +147,12 @@ export class Connection implements RoomMember {
     const message = parsed.value;
     switch (message.t) {
       case 'join':
-        this.#handleJoin(message.v, message.docId, message.clientId, message.sv);
+        await this.#handleJoin(message);
         return;
 
-      case 'update': {
-        const room = this.#room;
-        if (room === null) {
-          this.#fail(ERROR_CODES.badHandshake, 'update before join', CLOSE_CODES.badMessage);
-          return;
-        }
-        // A connection may only speak for its own replica. Without this, one client
-        // could forge operations under another's id and corrupt that replica's seq
-        // sequence — the same identity that Phase 3 will bind to a user account.
-        const foreign = message.update.inserts.find((op) => op.id.client !== this.#clientId);
-        if (foreign !== undefined) {
-          this.#fail(
-            ERROR_CODES.forbidden,
-            'an insert may only carry this connection’s own client id',
-            CLOSE_CODES.forbidden,
-          );
-          return;
-        }
-        room.applyFromMember(this, message.update);
-        if (room.pendingCount > LIMITS.maxPendingOps) {
-          this.#fail(ERROR_CODES.tooLarge, 'too many unresolved operations', CLOSE_CODES.tooLarge);
-          return;
-        }
-        // Phase 2 acknowledges as soon as the operation is in memory. Phase 3 moves this
-        // to after the database commit, which is the only point at which an ack is a
-        // real promise that the edit survives a restart.
-        this.#send({ t: 'ack', mid: message.mid });
+      case 'update':
+        this.#handleUpdate(message.update, message.mid);
         return;
-      }
 
       case 'awareness':
         // Presence is Phase 4. The message is accepted and validated so that a client
@@ -165,12 +172,12 @@ export class Connection implements RoomMember {
     this.#deps.onClose?.(this);
   }
 
-  #handleJoin(version: number, docId: string, clientId: string, sv: Record<string, number>): void {
-    if (this.#room !== null) {
+  async #handleJoin(message: JoinMessage): Promise<void> {
+    if (this.#room !== null || this.#joining) {
       this.#fail(ERROR_CODES.badHandshake, 'already joined', CLOSE_CODES.badMessage);
       return;
     }
-    if (version !== PROTOCOL_VERSION) {
+    if (message.v !== PROTOCOL_VERSION) {
       this.#fail(
         ERROR_CODES.unsupportedVersion,
         `server speaks protocol version ${String(PROTOCOL_VERSION)}`,
@@ -179,15 +186,71 @@ export class Connection implements RoomMember {
       return;
     }
 
-    const room = this.#deps.openRoom(docId);
+    this.#joining = true;
+    let authorisation: Authorisation | null;
+    try {
+      // One call covers three checks: the ticket is valid and unspent, it was issued for
+      // this document, and this replica id belongs to this user. Any of them failing is
+      // the same answer, because distinguishing them tells a prober which one they got
+      // right.
+      authorisation = await this.#deps.authorise(message);
+    } finally {
+      this.#joining = false;
+    }
+
+    if (this.#closed) return;
+    if (authorisation === null) {
+      this.#fail(ERROR_CODES.forbidden, 'not allowed to open this document', CLOSE_CODES.forbidden);
+      return;
+    }
+
+    const room = await this.#deps.openRoom(authorisation.documentId);
+    if (this.#closed) {
+      // The socket went away while the document was loading.
+      return;
+    }
+
     this.#room = room;
-    this.#clientId = clientId;
+    this.#clientId = message.clientId;
+    this.#role = authorisation.role;
+    this.#userId = authorisation.userId;
     room.join(this);
 
-    const { update, sv: serverSv } = room.catchUp(sv);
-    // Phase 2 has no accounts, so everyone is an editor. Phase 3 replaces this with the
-    // role from the document's membership table.
-    this.#send({ t: 'sync', v: PROTOCOL_VERSION, role: 'editor', update, sv: serverSv });
+    const { update, sv } = room.catchUp(message.sv);
+    this.#send({ t: 'sync', v: PROTOCOL_VERSION, role: authorisation.role, update, sv });
+  }
+
+  #handleUpdate(update: Update, mid: number): void {
+    const room = this.#room;
+    if (room === null || this.#role === null) {
+      this.#fail(ERROR_CODES.badHandshake, 'update before join', CLOSE_CODES.badMessage);
+      return;
+    }
+
+    // Hiding the editor from a viewer in the browser is a convenience. This is the
+    // enforcement, and it has to be here because the socket is reachable without the UI.
+    if (this.#role === 'viewer') {
+      this.#fail(ERROR_CODES.forbidden, 'viewers cannot edit', CLOSE_CODES.forbidden);
+      return;
+    }
+
+    // A connection may only speak for its own replica. Without this, one client could
+    // forge operations under another's id and corrupt that replica's seq sequence.
+    const foreign = update.inserts.find((op) => op.id.client !== this.#clientId);
+    if (foreign !== undefined) {
+      this.#fail(
+        ERROR_CODES.forbidden,
+        'an insert may only carry this connection’s own client id',
+        CLOSE_CODES.forbidden,
+      );
+      return;
+    }
+
+    room.submit(this, update, mid);
+
+    if (room.pendingCount > LIMITS.maxPendingOps) {
+      this.#fail(ERROR_CODES.tooLarge, 'too many unresolved operations', CLOSE_CODES.tooLarge);
+    }
   }
 
   #send(message: ServerMessage): void {

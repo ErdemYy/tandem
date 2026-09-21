@@ -1,31 +1,77 @@
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import { PROTOCOL_VERSION } from '@tandem/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
 
-import { PROTOCOL_VERSION } from '@tandem/protocol';
-
+import { SESSION_COOKIE, resolveSession } from './auth/sessions.js';
+import type { Database } from './db/client.js';
+import { DocumentRepository } from './docs/repository.js';
+import { DocumentStore } from './docs/store.js';
+import { registerAuthRoutes } from './http/auth-routes.js';
+import { registerCsrfGuard } from './http/csrf.js';
+import { registerDocumentRoutes } from './http/document-routes.js';
 import { Gateway } from './ws/gateway.js';
+import { TicketStore } from './ws/tickets.js';
 
 export interface AppOptions {
   readonly instanceId: string;
+  readonly db: Database;
+  /** Origins allowed to make state-changing requests and to read the API. */
+  readonly allowedOrigins: readonly string[];
+  /** False only in local development over plain HTTP. */
+  readonly secureCookies: boolean;
   readonly roomIdleMs?: number;
 }
 
 export interface App {
   readonly fastify: FastifyInstance;
   readonly gateway: Gateway;
+  readonly repository: DocumentRepository;
+  readonly store: DocumentStore;
+  readonly tickets: TicketStore;
   listen(options: { host: string; port: number }): Promise<string>;
   close(): Promise<void>;
 }
 
 /**
  * Builds the server without starting it, so tests can drive the HTTP side through
- * `inject()` and the WebSocket side through a real port only when they need to.
+ * `inject()` and only bind a port when they need a real socket.
  *
  * The WebSocket server is attached to Fastify's underlying Node server rather than
- * running on its own port: one port means one thing for Caddy to route in Phase 5, and
- * it is also what lets the browser reach `/ws` through the Vite dev proxy.
+ * running on its own port: one port is one thing for Caddy to route in Phase 5, and it
+ * is what lets the browser reach `/ws` through the Vite dev proxy.
  */
 export function buildApp(options: AppOptions): App {
   const fastify = Fastify({ logger: false });
+  const repository = new DocumentRepository(options.db);
+  const store = new DocumentStore(options.db);
+  const tickets = new TicketStore();
+
+  void fastify.register(helmet, {
+    // The client is served by Vite in development and by Caddy in production, not by
+    // this process, so a content security policy here would only constrain API
+    // responses nobody renders.
+    contentSecurityPolicy: false,
+  });
+  void fastify.register(cors, {
+    origin: [...options.allowedOrigins],
+    // Without this the browser will not send the session cookie cross-origin, which is
+    // exactly the setup in development: the client is on 5173 and the API on 3001.
+    credentials: true,
+  });
+  void fastify.register(cookie);
+
+  registerCsrfGuard(fastify, { allowedOrigins: options.allowedOrigins });
+
+  // Resolve the session once per request. Routes read `request.user`; nothing else
+  // looks at the cookie, so there is one place where a session becomes an identity.
+  fastify.addHook('onRequest', async (request) => {
+    const id = request.cookies[SESSION_COOKIE];
+    if (id === undefined) return;
+    const user = await resolveSession(options.db, id);
+    if (user !== null) request.user = user;
+  });
 
   fastify.get('/healthz', () => ({
     status: 'ok',
@@ -33,10 +79,18 @@ export function buildApp(options: AppOptions): App {
     instanceId: options.instanceId,
   }));
 
+  registerAuthRoutes(fastify, { db: options.db, secureCookies: options.secureCookies });
+  registerDocumentRoutes(fastify, { repository, tickets });
+
   let gateway: Gateway | null = null;
+  const ticketPruner = setInterval(() => tickets.prune(), 60_000);
+  ticketPruner.unref();
 
   return {
     fastify,
+    repository,
+    store,
+    tickets,
     get gateway(): Gateway {
       if (gateway === null) throw new Error('gateway is only available after listen()');
       return gateway;
@@ -45,11 +99,15 @@ export function buildApp(options: AppOptions): App {
       const address = await fastify.listen({ host, port });
       gateway = new Gateway(fastify.server, {
         instanceId: options.instanceId,
+        store,
+        repository,
+        tickets,
         ...(options.roomIdleMs === undefined ? {} : { roomIdleMs: options.roomIdleMs }),
       });
       return address;
     },
     async close() {
+      clearInterval(ticketPruner);
       await gateway?.close();
       await fastify.close();
     },

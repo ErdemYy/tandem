@@ -22,6 +22,7 @@ const join: JoinMessage = {
   docId: 'doc-1',
   clientId: 'alice',
   sv: {},
+  ticket: 'a-ticket-long-enough-to-pass',
 };
 
 describe('protocol — round trip', () => {

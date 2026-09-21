@@ -1,29 +1,55 @@
+import { randomUUID } from 'node:crypto';
+
+import { z } from 'zod';
+
 /**
  * Configuration comes from the environment only — never from a file in the repo.
- * Phase 3 replaces this with a zod schema once there is a database URL and a session
- * secret to validate; for now it reads what the server actually needs.
+ *
+ * Validated with zod like every other boundary. A server that starts with a missing
+ * database URL and fails on the first request is worse than one that refuses to start.
  */
-import { randomUUID } from 'node:crypto';
+const schema = z.object({
+  PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+  HOST: z.string().default('0.0.0.0'),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DATABASE_URL: z.string().min(1),
+  /** Identifies this process. Phase 5 uses it to ignore its own Redis broadcasts. */
+  INSTANCE_ID: z.string().min(1).optional(),
+  /** Comma-separated origins allowed to call the API and open sockets. */
+  ALLOWED_ORIGINS: z.string().default('http://localhost:5173'),
+});
 
 export interface ServerConfig {
   readonly host: string;
   readonly port: number;
-  readonly nodeEnv: string;
-  /** Identifies this process. Phase 5 uses it to ignore its own Redis broadcasts. */
+  readonly nodeEnv: 'development' | 'test' | 'production';
+  readonly databaseUrl: string;
   readonly instanceId: string;
+  readonly allowedOrigins: string[];
+  readonly secureCookies: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
-  const rawPort = env.PORT ?? '3001';
-  const port = Number.parseInt(rawPort, 10);
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    throw new Error(`PORT must be a valid TCP port, got: ${rawPort}`);
+  const parsed = schema.safeParse(env);
+  if (!parsed.success) {
+    const problems = parsed.error.issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`invalid configuration — ${problems}`);
   }
 
+  const config = parsed.data;
   return {
-    host: env.HOST ?? '0.0.0.0',
-    port,
-    nodeEnv: env.NODE_ENV ?? 'development',
-    instanceId: env.INSTANCE_ID ?? randomUUID().slice(0, 8),
+    host: config.HOST,
+    port: config.PORT,
+    nodeEnv: config.NODE_ENV,
+    databaseUrl: config.DATABASE_URL,
+    instanceId: config.INSTANCE_ID ?? randomUUID().slice(0, 8),
+    allowedOrigins: config.ALLOWED_ORIGINS.split(',')
+      .map((origin) => origin.trim())
+      .filter((origin) => origin.length > 0),
+    // Secure cookies require HTTPS, which local development over http://localhost does
+    // not have. Anywhere else, a session cookie sent in the clear is a session given away.
+    secureCookies: config.NODE_ENV === 'production',
   };
 }
