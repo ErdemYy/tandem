@@ -1,4 +1,5 @@
 import type { Doc, Update, VersionVector } from '@tandem/crdt';
+import type { AwarenessState } from '@tandem/protocol';
 
 import type { DocumentStore } from './store.js';
 
@@ -20,6 +21,7 @@ export interface RoomMember {
   readonly send: (update: Update) => void;
   readonly ack: (mid: number) => void;
   readonly fail: (message: string) => void;
+  readonly sendAwareness: (peers: Record<string, AwarenessState>) => void;
 }
 
 export interface RoomOptions {
@@ -29,6 +31,8 @@ export interface RoomOptions {
   readonly flushOps?: number;
   /** Write a compaction snapshot after this many operations. */
   readonly snapshotEvery?: number;
+  /** How long a presence entry survives without a heartbeat. */
+  readonly presenceTtlMs?: number;
 }
 
 interface BatchEntry {
@@ -41,7 +45,17 @@ interface Waiter {
   readonly mid: number;
 }
 
-const DEFAULTS = { flushMs: 20, flushOps: 100, snapshotEvery: 5000 } as const;
+interface Presence {
+  readonly state: AwarenessState;
+  readonly expiresAt: number;
+}
+
+const DEFAULTS = {
+  flushMs: 20,
+  flushOps: 100,
+  snapshotEvery: 5000,
+  presenceTtlMs: 30_000,
+} as const;
 
 function countOps(update: Update): number {
   return update.inserts.length + update.deletes.length;
@@ -70,6 +84,16 @@ export class DocRoom {
   /** Highest `global_seq` this room has written or replayed. The anti-entropy cursor. */
   #lastGlobalSeq: number;
   #lastSnapshotSeq: number;
+
+  /**
+   * Who is where, by replica id.
+   *
+   * Never persisted and never written to the database: a cursor is worthless a second
+   * after the person who owns it disconnects, and storing it would mean cleaning it up.
+   * Entries expire on a timer instead, so a client that vanishes without a close frame
+   * — a laptop lid closing — does not leave a ghost cursor behind.
+   */
+  #presence = new Map<string, Presence>();
 
   #batch: BatchEntry[] = [];
   #waiters: Waiter[] = [];
@@ -134,6 +158,7 @@ export class DocRoom {
   leave(member: RoomMember): void {
     this.#members.delete(member);
     this.#lastActivity = Date.now();
+    if (this.#presence.delete(member.clientId)) this.#broadcastPresence();
     // Anything this member was waiting on will never be acknowledged, but the
     // operations themselves are already integrated and will still be written.
     this.#waiters = this.#waiters.filter((waiter) => waiter.member !== member);
@@ -142,6 +167,67 @@ export class DocRoom {
   /** Everything the holder of `since` has not seen, plus the full delete set. */
   catchUp(since: VersionVector): { update: Update; sv: VersionVector } {
     return { update: this.doc.updateSince(since), sv: this.doc.versionVector() };
+  }
+
+  // ------------------------------------------------------------------- presence
+
+  /**
+   * Records where a member is, and tells everyone else.
+   *
+   * `null` means "I have no cursor here any more", which is what a client sends when it
+   * loses focus. It is not the same as disconnecting.
+   */
+  setPresence(member: RoomMember, state: AwarenessState | null, now: number = Date.now()): void {
+    if (state === null) {
+      if (!this.#presence.delete(member.clientId)) return;
+    } else {
+      this.#presence.set(member.clientId, {
+        state,
+        expiresAt: now + this.#options.presenceTtlMs,
+      });
+    }
+    this.#expirePresence(now);
+    this.#broadcastPresence(member);
+  }
+
+  /** Everyone's presence except the asker's own, which they already know. */
+  presenceFor(member: RoomMember, now: number = Date.now()): Record<string, AwarenessState> {
+    this.#expirePresence(now);
+    const peers: Record<string, AwarenessState> = {};
+    for (const [clientId, presence] of this.#presence) {
+      if (clientId !== member.clientId) peers[clientId] = presence.state;
+    }
+    return peers;
+  }
+
+  /** Drops expired entries and notifies if anything went. Called on a timer. */
+  sweepPresence(now: number = Date.now()): number {
+    const removed = this.#expirePresence(now);
+    if (removed > 0) this.#broadcastPresence();
+    return removed;
+  }
+
+  get presenceCount(): number {
+    return this.#presence.size;
+  }
+
+  #expirePresence(now: number): number {
+    let removed = 0;
+    for (const [clientId, presence] of this.#presence) {
+      if (presence.expiresAt <= now) {
+        this.#presence.delete(clientId);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  /** Sends each member everyone else's cursors. Skipping `except` is optional. */
+  #broadcastPresence(except?: RoomMember): void {
+    for (const member of this.#members) {
+      if (member === except) continue;
+      member.sendAwareness(this.presenceFor(member));
+    }
   }
 
   /**

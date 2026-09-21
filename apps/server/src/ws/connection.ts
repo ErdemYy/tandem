@@ -6,6 +6,7 @@ import {
   PROTOCOL_VERSION,
   encodeServerMessage,
   parseClientMessage,
+  type AwarenessState,
   type ErrorCode,
   type JoinMessage,
   type Role,
@@ -128,6 +129,10 @@ export class Connection implements RoomMember {
     this.#fail(ERROR_CODES.internal, message, CLOSE_CODES.internal);
   }
 
+  sendAwareness(peers: Record<string, AwarenessState>): void {
+    this.#send({ t: 'awareness', peers });
+  }
+
   // ------------------------------------------------------------------ messages
 
   async handleMessage(raw: string): Promise<void> {
@@ -155,8 +160,7 @@ export class Connection implements RoomMember {
         return;
 
       case 'awareness':
-        // Presence is Phase 4. The message is accepted and validated so that a client
-        // built against the full protocol is not disconnected for sending it.
+        this.#handleAwareness(message.state);
         return;
 
       case 'ping':
@@ -218,6 +222,8 @@ export class Connection implements RoomMember {
 
     const { update, sv } = room.catchUp(message.sv);
     this.#send({ t: 'sync', v: PROTOCOL_VERSION, role: authorisation.role, update, sv });
+    // Who is already here. Without this a joiner sees no cursors until somebody moves.
+    this.sendAwareness(room.presenceFor(this));
   }
 
   #handleUpdate(update: Update, mid: number): void {
@@ -251,6 +257,21 @@ export class Connection implements RoomMember {
     if (room.pendingCount > LIMITS.maxPendingOps) {
       this.#fail(ERROR_CODES.tooLarge, 'too many unresolved operations', CLOSE_CODES.tooLarge);
     }
+  }
+
+  /**
+   * Records this connection's cursor.
+   *
+   * A viewer may broadcast presence: watching is not editing, and seeing where a
+   * reviewer is looking is the point of having them in the room.
+   */
+  #handleAwareness(state: AwarenessState | null): void {
+    const room = this.#room;
+    if (room === null) {
+      this.#fail(ERROR_CODES.badHandshake, 'awareness before join', CLOSE_CODES.badMessage);
+      return;
+    }
+    room.setPresence(this, state);
   }
 
   #send(message: ServerMessage): void {

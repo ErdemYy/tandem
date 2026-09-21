@@ -64,6 +64,9 @@ export class Gateway {
     });
 
     this.#sweeper = setInterval(() => {
+      // Presence expires far sooner than a room does, so it is swept on every tick
+      // while room eviction waits for the idle timeout.
+      for (const room of this.#rooms.values()) room.sweepPresence();
       void this.sweepIdleRooms();
     }, this.#options.sweepIntervalMs);
     // Unref'd so an idle server can still exit; a room sweep is never a reason to keep

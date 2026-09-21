@@ -363,6 +363,98 @@ describe('editing', () => {
   });
 });
 
+describe('presence', () => {
+  async function member(clientId: string, token: string, role: Role = 'editor') {
+    issue(token, `user-${clientId}`, 'doc', role);
+    const h = harness();
+    await join(h.connection, clientId, token);
+    return h;
+  }
+
+  const cursor = (name: string, color: string) => ({
+    user: { name, color },
+    cursor: { anchor: { id: null, assoc: -1 as const }, head: { id: null, assoc: -1 as const } },
+  });
+
+  it('tells a joiner who is already in the room', async () => {
+    const alice = await member('alice', 'ta');
+    await send(alice.connection, { t: 'awareness', state: cursor('Alice', '#ff0000') });
+
+    const bob = await member('bob', 'tb');
+
+    const peers = bob.socket.ofType('awareness').at(-1)?.peers;
+    expect(Object.keys(peers ?? {})).toEqual(['alice']);
+  });
+
+  it('relays a cursor to the others but not back to its owner', async () => {
+    const alice = await member('alice', 'ta');
+    const bob = await member('bob', 'tb');
+    const before = alice.socket.ofType('awareness').length;
+
+    await send(alice.connection, { t: 'awareness', state: cursor('Alice', '#ff0000') });
+
+    expect(bob.socket.ofType('awareness').at(-1)?.peers).toHaveProperty('alice');
+    // A client knows where its own cursor is; echoing it back would fight the caret.
+    expect(alice.socket.ofType('awareness')).toHaveLength(before);
+  });
+
+  it('removes a cursor when the client clears it', async () => {
+    const alice = await member('alice', 'ta');
+    const bob = await member('bob', 'tb');
+    await send(alice.connection, { t: 'awareness', state: cursor('Alice', '#ff0000') });
+    expect(bob.socket.ofType('awareness').at(-1)?.peers).toHaveProperty('alice');
+
+    // What a client sends when the editor loses focus. Not the same as disconnecting.
+    await send(alice.connection, { t: 'awareness', state: null });
+    expect(bob.socket.ofType('awareness').at(-1)?.peers).toEqual({});
+  });
+
+  it('removes a cursor when its owner disconnects', async () => {
+    const alice = await member('alice', 'ta');
+    const bob = await member('bob', 'tb');
+    await send(alice.connection, { t: 'awareness', state: cursor('Alice', '#ff0000') });
+
+    alice.connection.handleClose();
+
+    expect(bob.socket.ofType('awareness').at(-1)?.peers).toEqual({});
+  });
+
+  it('expires a cursor whose owner stopped sending heartbeats', async () => {
+    // A laptop lid closing does not send a close frame. Without expiry the ghost cursor
+    // would sit there until the room was evicted.
+    const alice = await member('alice', 'ta');
+    const bob = await member('bob', 'tb');
+    const room = rooms.get('doc');
+    expect(room).toBeDefined();
+
+    await send(alice.connection, { t: 'awareness', state: cursor('Alice', '#ff0000') });
+    expect(room?.presenceCount).toBe(1);
+
+    expect(room?.sweepPresence(Date.now() + 60_000)).toBe(1);
+    expect(room?.presenceCount).toBe(0);
+    expect(bob.socket.ofType('awareness').at(-1)?.peers).toEqual({});
+  });
+
+  it('lets a viewer broadcast presence', async () => {
+    // Watching is not editing, and seeing where a reviewer is looking is the point of
+    // having them in the room.
+    const reader = await member('reader', 'tr', 'viewer');
+    const editor = await member('editor', 'te');
+
+    await send(reader.connection, { t: 'awareness', state: cursor('Reader', '#00ff00') });
+
+    expect(editor.socket.ofType('awareness').at(-1)?.peers).toHaveProperty('reader');
+    expect(reader.socket.closed).toBeNull();
+  });
+
+  it('refuses awareness before join', async () => {
+    const { socket, connection } = harness();
+    await send(connection, { t: 'awareness', state: cursor('Nobody', '#000000') });
+
+    expect(socket.last()).toMatchObject({ t: 'error', code: ERROR_CODES.badHandshake });
+  });
+});
+
 describe('rejection', () => {
   it('closes the connection on a malformed frame', async () => {
     const { socket, connection } = harness();
