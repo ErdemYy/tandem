@@ -27,15 +27,35 @@ const createShare = z.object({
   expiresAt: z.iso.datetime().nullable().optional(),
 });
 const requestTicket = z.object({ docId: uuid });
+const createVersion = z.object({ label: z.string().min(1).max(120).nullable().optional() });
+
+/**
+ * How long must pass before an automatic version is taken again.
+ *
+ * The plan asks for at most one every ten minutes during active editing. The check is
+ * on the server because the client that happens to ask is arbitrary — with three people
+ * editing, three clients would otherwise each take their own.
+ */
+const AUTO_VERSION_INTERVAL_MS = 10 * 60 * 1000;
 
 export interface DocumentRoutesOptions {
   readonly repository: DocumentRepository;
   readonly tickets: TicketStore;
+  /**
+   * Reads the document's current text.
+   *
+   * A version is taken from the server's own replica, not from whatever text a client
+   * posts. Trusting the client would let one save a "version" of something that was
+   * never in the document.
+   */
+  readonly currentText: (
+    documentId: string,
+  ) => Promise<{ text: string; sv: Record<string, number> } | null>;
 }
 
 export function registerDocumentRoutes(
   app: FastifyInstance,
-  { repository, tickets }: DocumentRoutesOptions,
+  { repository, tickets, currentText }: DocumentRoutesOptions,
 ): void {
   app.post('/docs', async (request, reply) => {
     const user = requireUser(request, reply);
@@ -192,6 +212,70 @@ export function registerDocumentRoutes(
     const accepted = await repository.acceptShareLink(token, user.id);
     if (accepted === null) return reply.code(404).send({ error: 'invalid or expired link' });
     return reply.send(accepted);
+  });
+
+  // ------------------------------------------------------------------- versions
+
+  app.get('/docs/:id/versions', async (request, reply) => {
+    const user = requireUser(request, reply);
+    if (user === null) return reply;
+    const id = uuid.safeParse((request.params as { id?: string }).id);
+    if (!id.success) return reply.code(404).send({ error: 'not found' });
+
+    const role = await repository.roleOf(id.data, user.id);
+    if (role === null) return reply.code(404).send({ error: 'not found' });
+    return reply.send(await repository.listVersions(id.data));
+  });
+
+  app.get('/docs/:id/versions/:versionId', async (request, reply) => {
+    const user = requireUser(request, reply);
+    if (user === null) return reply;
+    const params = request.params as { id?: string; versionId?: string };
+    const id = uuid.safeParse(params.id);
+    const versionId = uuid.safeParse(params.versionId);
+    if (!id.success || !versionId.success) return reply.code(404).send({ error: 'not found' });
+
+    const role = await repository.roleOf(id.data, user.id);
+    if (role === null) return reply.code(404).send({ error: 'not found' });
+
+    const version = await repository.getVersion(id.data, versionId.data);
+    if (version === null) return reply.code(404).send({ error: 'not found' });
+    return reply.send(version);
+  });
+
+  app.post('/docs/:id/versions', async (request, reply) => {
+    const user = requireUser(request, reply);
+    if (user === null) return reply;
+    const id = uuid.safeParse((request.params as { id?: string }).id);
+    const body = createVersion.safeParse(request.body ?? {});
+    if (!id.success) return reply.code(404).send({ error: 'not found' });
+    if (!body.success) return reply.code(400).send({ error: 'invalid label' });
+
+    const role = await repository.roleOf(id.data, user.id);
+    if (role === null) return reply.code(404).send({ error: 'not found' });
+    if (role === 'viewer') return reply.code(403).send({ error: 'viewers cannot save versions' });
+
+    const label = body.data.label ?? null;
+    if (label === null) {
+      // An automatic version. Declining is the normal outcome — every client asks, and
+      // only the first one after the interval should succeed.
+      const latest = await repository.latestVersionAt(id.data);
+      if (latest !== null && Date.now() - latest.getTime() < AUTO_VERSION_INTERVAL_MS) {
+        return reply.code(200).send({ created: false });
+      }
+    }
+
+    const current = await currentText(id.data);
+    if (current === null) return reply.code(409).send({ error: 'document is not loaded' });
+
+    const created = await repository.createVersion(
+      id.data,
+      current.text,
+      current.sv,
+      user.id,
+      label,
+    );
+    return reply.code(201).send({ created: true, ...created });
   });
 
   /**

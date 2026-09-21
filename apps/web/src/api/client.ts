@@ -57,6 +57,21 @@ export interface DocumentSummary {
   readonly updatedAt: string;
 }
 
+export interface VersionSummary {
+  readonly id: string;
+  readonly label: string | null;
+  readonly createdAt: string;
+  readonly createdBy: string | null;
+  readonly size: number;
+}
+
+export interface Version {
+  readonly id: string;
+  readonly text: string;
+  readonly label: string | null;
+  readonly createdAt: string;
+}
+
 export interface Member {
   readonly userId: string;
   readonly email: string;
@@ -93,6 +108,13 @@ export const api = {
     request<{ token: string; role: Role }>('POST', `/docs/${id}/share-links`, { role }),
   acceptShareLink: (token: string) =>
     request<{ documentId: string; role: Role }>('POST', `/share/${token}/accept`),
+
+  listVersions: (id: string) => request<VersionSummary[]>('GET', `/docs/${id}/versions`),
+  getVersion: (id: string, versionId: string) =>
+    request<Version>('GET', `/docs/${id}/versions/${versionId}`),
+  /** A label makes it a deliberate save; without one the server may decline as too soon. */
+  createVersion: (id: string, label: string | null) =>
+    request<{ created: boolean; id?: string }>('POST', `/docs/${id}/versions`, { label }),
 
   /**
    * A WebSocket ticket. Single use and short-lived, so this is called again on every

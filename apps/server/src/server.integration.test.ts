@@ -490,6 +490,114 @@ describe('editing over a socket', () => {
   });
 });
 
+describe('versions', () => {
+  async function documentWithText(app: App, text: string) {
+    const client = new Client(app, freshEmail());
+    await client.register('Owner');
+    const created = await client.call('POST', '/docs', {});
+    const docId = (created.json as { id: string }).id;
+
+    const socket = await new Socket(portOf(app)).open();
+    socket.join('alice', docId, await client.ticketFor(docId));
+    await socket.waitFor('sync');
+    const doc = new Doc('alice');
+    socket.send({ t: 'update', mid: 0, update: doc.insert(0, text) });
+    await socket.waitFor('ack');
+    return { client, docId, socket, doc };
+  }
+
+  it('saves a labelled version of the server’s own text', async () => {
+    // Taken from the server's replica, not from text the client posts. Otherwise a
+    // client could save a "version" of something that was never in the document.
+    const app = await startServer();
+    const { client, docId, socket } = await documentWithText(app, 'the saved text');
+
+    const saved = await client.call('POST', `/docs/${docId}/versions`, { label: 'v1' });
+    expect(saved.status).toBe(201);
+    expect(saved.json).toMatchObject({ created: true });
+
+    const list = (await client.call('GET', `/docs/${docId}/versions`)).json as {
+      id: string;
+      label: string | null;
+    }[];
+    expect(list).toHaveLength(1);
+    expect(list[0]?.label).toBe('v1');
+
+    const version = await client.call('GET', `/docs/${docId}/versions/${list[0]!.id}`);
+    expect(version.json).toMatchObject({ text: 'the saved text', label: 'v1' });
+    socket.close();
+  });
+
+  it('declines an automatic version taken too soon after the last one', async () => {
+    // Every client asks; only the first one after the interval should succeed. The
+    // check is on the server because the client that happens to ask is arbitrary.
+    const app = await startServer();
+    const { client, docId, socket } = await documentWithText(app, 'text');
+
+    expect((await client.call('POST', `/docs/${docId}/versions`, {})).json).toMatchObject({
+      created: true,
+    });
+    expect((await client.call('POST', `/docs/${docId}/versions`, {})).json).toMatchObject({
+      created: false,
+    });
+    socket.close();
+  });
+
+  it('always saves a labelled version, however recent the last one', async () => {
+    const app = await startServer();
+    const { client, docId, socket } = await documentWithText(app, 'text');
+
+    await client.call('POST', `/docs/${docId}/versions`, { label: 'first' });
+    const second = await client.call('POST', `/docs/${docId}/versions`, { label: 'second' });
+
+    expect(second.json).toMatchObject({ created: true });
+    expect((await client.call('GET', `/docs/${docId}/versions`)).json).toHaveLength(2);
+    socket.close();
+  });
+
+  it('refuses a version from a viewer, and shows one to them', async () => {
+    const app = await startServer();
+    const { client, docId, socket } = await documentWithText(app, 'read only');
+    const reader = new Client(app, freshEmail());
+    await reader.register('Reader');
+    await client.call('POST', `/docs/${docId}/members`, { email: reader.email, role: 'viewer' });
+    await client.call('POST', `/docs/${docId}/versions`, { label: 'v1' });
+
+    expect((await reader.call('POST', `/docs/${docId}/versions`, { label: 'no' })).status).toBe(
+      403,
+    );
+    expect((await reader.call('GET', `/docs/${docId}/versions`)).json).toHaveLength(1);
+    socket.close();
+  });
+
+  it('hides versions from someone with no access to the document', async () => {
+    const app = await startServer();
+    const { client, docId, socket } = await documentWithText(app, 'private');
+    await client.call('POST', `/docs/${docId}/versions`, { label: 'v1' });
+
+    const stranger = new Client(app, freshEmail());
+    await stranger.register('Stranger');
+    expect((await stranger.call('GET', `/docs/${docId}/versions`)).status).toBe(404);
+    socket.close();
+  });
+
+  it('reads the text from storage when the document is not open', async () => {
+    const app = await startServer();
+    const { client, docId, socket } = await documentWithText(app, 'closed but stored');
+    socket.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await app.gateway.sweepIdleRooms(Date.now() + 60_000);
+    expect(app.gateway.room(docId)).toBeUndefined();
+
+    const saved = await client.call('POST', `/docs/${docId}/versions`, { label: 'from disk' });
+    expect(saved.status).toBe(201);
+
+    const list = (await client.call('GET', `/docs/${docId}/versions`)).json as { id: string }[];
+    const version = await client.call('GET', `/docs/${docId}/versions/${list[0]!.id}`);
+    expect(version.json).toMatchObject({ text: 'closed but stored' });
+  });
+});
+
 describe('durability', () => {
   it('still has the document after the server restarts', async () => {
     // The Phase 3 Definition of Done. Everything else in this phase exists to make this

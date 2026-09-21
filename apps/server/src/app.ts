@@ -80,9 +80,22 @@ export function buildApp(options: AppOptions): App {
   }));
 
   registerAuthRoutes(fastify, { db: options.db, secureCookies: options.secureCookies });
-  registerDocumentRoutes(fastify, { repository, tickets });
-
   let gateway: Gateway | null = null;
+
+  registerDocumentRoutes(fastify, {
+    repository,
+    tickets,
+    // Read from the room when the document is open, and from storage when it is not.
+    // Either way the text comes from the server's replica rather than from a client.
+    currentText: async (documentId) => {
+      const room = gateway?.room(documentId);
+      if (room !== undefined) {
+        return { text: room.doc.toString(), sv: room.doc.versionVector() };
+      }
+      const loaded = await store.load(documentId, `version-reader:${options.instanceId}`);
+      return { text: loaded.doc.toString(), sv: loaded.doc.versionVector() };
+    },
+  });
   const ticketPruner = setInterval(() => tickets.prune(), 60_000);
   ticketPruner.unref();
 

@@ -5,6 +5,7 @@ import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import {
   docReplicas,
+  docVersions,
   documentMembers,
   documents,
   shareLinks,
@@ -197,6 +198,83 @@ export class DocumentRepository {
 
     await this.setMemberRole(documentId, userId, role);
     return { documentId, role };
+  }
+
+  // ------------------------------------------------------------------- versions
+
+  /**
+   * Records a version: the document's text at a moment, with the version vector that
+   * produced it.
+   *
+   * The text is stored rather than a reference into the operation log, because that is
+   * what restoring needs. Reconstructing a past state from the log would mean replaying
+   * it with some operations withheld, and a CRDT has no notion of "the document without
+   * these" — every operation it has seen is part of the document.
+   */
+  async createVersion(
+    documentId: string,
+    text: string,
+    versionVector: Record<string, number>,
+    createdBy: string | null,
+    label: string | null,
+  ): Promise<{ id: string; createdAt: Date }> {
+    const [created] = await this.#db
+      .insert(docVersions)
+      .values({ documentId, text, versionVector, createdBy, label })
+      .returning({ id: docVersions.id, createdAt: docVersions.createdAt });
+    if (created === undefined) throw new Error('could not create version');
+    return created;
+  }
+
+  /** The version list for the history panel. Without the text, which can be large. */
+  async listVersions(
+    documentId: string,
+    limit = 50,
+  ): Promise<
+    { id: string; label: string | null; createdAt: Date; createdBy: string | null; size: number }[]
+  > {
+    const rows = await this.#db
+      .select({
+        id: docVersions.id,
+        label: docVersions.label,
+        createdAt: docVersions.createdAt,
+        createdBy: users.displayName,
+        size: sql<number>`length(${docVersions.text})`,
+      })
+      .from(docVersions)
+      .leftJoin(users, eq(users.id, docVersions.createdBy))
+      .where(eq(docVersions.documentId, documentId))
+      .orderBy(desc(docVersions.createdAt))
+      .limit(limit);
+    return rows;
+  }
+
+  async getVersion(
+    documentId: string,
+    versionId: string,
+  ): Promise<{ id: string; text: string; label: string | null; createdAt: Date } | null> {
+    const [row] = await this.#db
+      .select({
+        id: docVersions.id,
+        text: docVersions.text,
+        label: docVersions.label,
+        createdAt: docVersions.createdAt,
+      })
+      .from(docVersions)
+      .where(and(eq(docVersions.id, versionId), eq(docVersions.documentId, documentId)))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /** When the newest version was taken, so an automatic one is not taken too often. */
+  async latestVersionAt(documentId: string): Promise<Date | null> {
+    const [row] = await this.#db
+      .select({ createdAt: docVersions.createdAt })
+      .from(docVersions)
+      .where(eq(docVersions.documentId, documentId))
+      .orderBy(desc(docVersions.createdAt))
+      .limit(1);
+    return row?.createdAt ?? null;
   }
 
   /**
