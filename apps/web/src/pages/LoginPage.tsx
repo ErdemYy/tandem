@@ -1,12 +1,19 @@
-import { useState, type FormEvent } from 'react';
+import { Suspense, lazy, useState, type FormEvent } from 'react';
 
 import { ApiError, api, type Me } from '../api/client.js';
 
+// The 3D scene is only used on this page; splitting it out keeps three.js off the
+// editor bundle. `Suspense` supplies a low-cost fallback so the layout doesn't jump
+// while the chunk arrives.
+const Scene = lazy(() => import('../landing/Scene.js'));
+
 /**
- * Sign in and sign up, on one form.
+ * The unauthenticated surface: a landing hero on the left, a sign-in form on the right.
  *
- * Two separate pages would mean two places to keep the error handling honest, for a
- * form with three fields.
+ * There is no separate marketing page. Everything a first-time visitor needs — what
+ * this project is, why it exists, how to get in — lives on one screen. The form keeps
+ * its previous behaviour (sign in / sign up on one control), only the frame around it
+ * is new.
  */
 export function LoginPage({ onSignedIn }: { onSignedIn: (me: Me) => void }): React.ReactElement {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -34,77 +41,129 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (me: Me) => void }): Rea
   }
 
   return (
-    <main className="centred">
-      <form
-        className="card"
-        onSubmit={(event) => {
-          void submit(event);
-        }}
-      >
-        <h1>Tandem</h1>
-        <p className="muted">Real-time collaborative editing on a hand-written CRDT.</p>
-
-        {mode === 'register' && (
-          <label>
-            Name
-            <input
-              value={displayName}
-              onChange={(event) => setDisplayName(event.target.value)}
-              autoComplete="name"
-              required
-              data-testid="name"
-            />
-          </label>
-        )}
-
-        <label>
-          Email
-          <input
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            autoComplete="email"
-            required
-            data-testid="email"
-          />
-        </label>
-
-        <label>
-          Password
-          <input
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-            minLength={10}
-            required
-            data-testid="password"
-          />
-          {mode === 'register' && <small className="muted">At least 10 characters.</small>}
-        </label>
-
-        {error !== null && (
-          <p className="error" role="alert" data-testid="error">
-            {error}
+    <main className="landing">
+      <section className="landing-hero" aria-labelledby="landing-title">
+        <Suspense fallback={<div className="landing-scene landing-scene-fallback" aria-hidden />}>
+          <Scene />
+        </Suspense>
+        <div className="landing-copy">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true" />
+            <span className="brand-word">Tandem</span>
+          </div>
+          <h1 id="landing-title">
+            Real-time editing,
+            <br />
+            built from first principles.
+          </h1>
+          <p className="tagline">
+            A collaborative text editor on a hand-written sequence CRDT. Several writers, no central
+            arbiter, works offline, converges every time.
           </p>
-        )}
+          <ul className="features">
+            <li>
+              <span className="feature-dot" aria-hidden />
+              <div>
+                <strong>Own algorithm.</strong> RGA, one element per UTF-16 unit, tested against a
+                reference implementation.
+              </div>
+            </li>
+            <li>
+              <span className="feature-dot" aria-hidden />
+              <div>
+                <strong>Runs offline.</strong> The tab is a full replica. Close the laptop
+                mid-sentence, reopen tomorrow, the work merges.
+              </div>
+            </li>
+            <li>
+              <span className="feature-dot" aria-hidden />
+              <div>
+                <strong>Runs as a cluster.</strong> Three instances behind a load balancer, with
+                anti-entropy for the moments the message bus drops something.
+              </div>
+            </li>
+          </ul>
+        </div>
+      </section>
 
-        <button type="submit" disabled={busy} data-testid="submit">
-          {mode === 'login' ? 'Sign in' : 'Create account'}
-        </button>
-
-        <button
-          type="button"
-          className="link"
-          data-testid="switch-mode"
-          onClick={() => {
-            setMode(mode === 'login' ? 'register' : 'login');
-            setError(null);
+      <section className="landing-form" aria-label="Sign in">
+        <form
+          className="auth-card"
+          onSubmit={(event) => {
+            void submit(event);
           }}
         >
-          {mode === 'login' ? 'Create an account instead' : 'I already have an account'}
-        </button>
-      </form>
+          <header className="auth-header">
+            <h2>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h2>
+            <p className="muted">
+              {mode === 'login'
+                ? 'Sign in to your documents and pick up where you left off.'
+                : 'A few details and you can create your first document.'}
+            </p>
+          </header>
+
+          {mode === 'register' && (
+            <label className="field">
+              <span className="field-label">Name</span>
+              <input
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                autoComplete="name"
+                required
+                data-testid="name"
+              />
+            </label>
+          )}
+
+          <label className="field">
+            <span className="field-label">Email</span>
+            <input
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              autoComplete="email"
+              required
+              data-testid="email"
+            />
+          </label>
+
+          <label className="field">
+            <span className="field-label">Password</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              minLength={10}
+              required
+              data-testid="password"
+            />
+            {mode === 'register' && <small className="muted">At least 10 characters.</small>}
+          </label>
+
+          {error !== null && (
+            <p className="error" role="alert" data-testid="error">
+              {error}
+            </p>
+          )}
+
+          <button type="submit" className="primary" disabled={busy} data-testid="submit">
+            {busy ? 'Working…' : mode === 'login' ? 'Sign in' : 'Create account'}
+          </button>
+
+          <button
+            type="button"
+            className="link switch"
+            data-testid="switch-mode"
+            onClick={() => {
+              setMode(mode === 'login' ? 'register' : 'login');
+              setError(null);
+            }}
+          >
+            {mode === 'login' ? 'Create an account instead' : 'I already have an account'}
+          </button>
+        </form>
+      </section>
     </main>
   );
 }
