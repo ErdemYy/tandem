@@ -2,7 +2,6 @@ import { markdown } from '@codemirror/lang-markdown';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
-import { nanoid } from 'nanoid';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, type Comment, type Me, type Role } from '../api/client.js';
@@ -13,6 +12,7 @@ import {
   localStorageJournal,
   replicaKey,
 } from '../offline/store.js';
+import { acquireReplicaLease, type ReplicaLease } from '../offline/replica-lease.js';
 import { colorFor, resolvePeers, selectionToRefs } from '../presence/anchors.js';
 import { peerCursors, showPeerCursors } from '../presence/cursors.js';
 import type { SequenceDoc } from '@tandem/crdt';
@@ -26,30 +26,6 @@ import { CommentPanel, type PendingSelection } from '../ui/CommentPanel.js';
 import { anchorForSelection, resolveAnchor } from '../comments/anchors.js';
 import { commentHighlights, highlightComment, showCommentRanges } from '../comments/highlights.js';
 import { replacementFor } from '../versions/diff.js';
-
-/**
- * Each browser tab is its own replica.
- *
- * The id lives in `sessionStorage` rather than `localStorage` on purpose: it must
- * survive a reload, and it must *not* be shared with another tab. Two tabs using one
- * replica id would hand out the same `seq` numbers to different characters, which
- * corrupts the document rather than merely confusing it. The server enforces the same
- * rule from its side by binding a replica id to the user who first used it.
- */
-function replicaId(docId: string): string {
-  const key = `tandem.clientId.${docId}`;
-  try {
-    const existing = sessionStorage.getItem(key);
-    if (existing !== null) return existing;
-    const created = nanoid(10);
-    sessionStorage.setItem(key, created);
-    return created;
-  } catch {
-    // Private browsing can refuse storage entirely. A fresh id per load is worse than a
-    // stable one, but it is correct — it is simply a new replica each time.
-    return nanoid(10);
-  }
-}
 
 function websocketUrl(): string {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -119,15 +95,14 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
     const container = host.current;
     if (container === null) return;
 
-    const clientId = replicaId(docId);
     const store = indexedDbStore();
     const journal = localStorageJournal();
-    const key = replicaKey(docId, clientId);
     let disposed = false;
     let view: EditorView | null = null;
     let client: SyncClient | null = null;
     let persistence: DocumentPersistence | null = null;
     let heartbeat: ReturnType<typeof setInterval> | null = null;
+    let lease: ReplicaLease | null = null;
     const listeners: (() => void)[] = [];
 
     /**
@@ -137,11 +112,24 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
      * replica already holds, including the edits it made while offline. Connecting
      * first would have the server send the whole document and only then discover that
      * the client had its own work to contribute.
+     *
+     * A lease is acquired first, so this tab uses the persistent replica id if it is
+     * the only one for this user + document, and an ephemeral one otherwise. Either
+     * way the id is the key both to IndexedDB and to the CRDT itself.
      */
-    void store
-      .load(key)
-      .then((stored) => {
+    void acquireReplicaLease(me.id, docId)
+      .then(async (acquired) => {
+        if (disposed) {
+          void acquired.release();
+          return { stored: null, clientId: acquired.clientId };
+        }
+        lease = acquired;
+        const stored = await store.load(replicaKey(docId, acquired.clientId));
+        return { stored, clientId: acquired.clientId };
+      })
+      .then(({ stored, clientId }) => {
         if (disposed) return;
+        const key = replicaKey(docId, clientId);
 
         const journalled = journal.read(key);
         const doc = restoreReplica(clientId, [stored, journalled]);
@@ -205,12 +193,19 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
             // The consequence to be honest about: the merge is at the level of text, so
             // offline work lands as a block rather than interleaved with whatever
             // happened meanwhile. For edits made days ago, that is the right answer.
+            //
+            // Both storage entries are cleared, because we do not know from here which
+            // one was in use — the persistent (primary) id or the per-tab ephemeral
+            // one. Whichever was there is stale in the same way and needs replacing.
             try {
               sessionStorage.removeItem(`tandem.clientId.${docId}`);
+              localStorage.removeItem(`tandem.replica.persistent.${me.id}.${docId}`);
             } catch {
               /* private browsing; a fresh id is generated anyway */
             }
             void store.remove(key);
+            void lease?.release();
+            lease = null;
             setError('This copy was too far behind; your changes are being re-applied.');
             pendingReconciliation.current = localText;
             setReloadKey((current) => current + 1);
@@ -295,6 +290,10 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
       client?.close();
       view?.destroy();
       viewRef.current = null;
+      // Freeing the replica lock lets another tab of this user take over as the primary.
+      // Fire-and-forget: React cleanup functions are synchronous, and nothing after
+      // this point depends on the lock actually being released.
+      void lease?.release();
     };
     // `reloadKey` is a dependency so that bumping it rebuilds the replica from scratch.
   }, [docId, me.displayName, me.id, reloadKey]);

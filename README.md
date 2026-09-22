@@ -205,9 +205,10 @@ on the server. ESLint enforces both, and CI fails on a violation.
 | 7     | Hardening, documentation, demo                       | ✅ done |
 
 Since: tombstone collection ([ADR-0011](docs/adr/0011-tombstone-collection.md)),
-comments ([ADR-0012](docs/adr/0012-comments-anchored-to-crdt-identities.md)) and the
+comments ([ADR-0012](docs/adr/0012-comments-anchored-to-crdt-identities.md)), the
 [Fugue interleaving comparison](docs/adr/0013-considered-fugue-kept-rga.md) — measured,
-recorded, kept RGA. Next: recovering an orphaned replica with Web Locks.
+recorded, kept RGA — and [orphaned-replica recovery with Web Locks](docs/adr/0014-orphaned-replica-recovery-with-web-locks.md),
+so a crashed tab's offline work reappears when the user next opens the document.
 
 ## License
 
