@@ -26,6 +26,14 @@ const INSTANCES = ['server-1', 'server-2', 'server-3'] as const;
 test.describe.configure({ mode: 'serial' });
 test.skip(!deployed, 'needs the compose stack; set E2E_BASE_URL');
 
+// Every instance healthy before anything is taken away. Without this the suite can start
+// against a stack that is still coming up — after a rebuild, say — and then report a
+// failure about convergence when the real story was that it never had three instances to
+// begin with. It cost one confusing red run to learn.
+test.beforeEach(async () => {
+  await allHealthy();
+});
+
 function compose(...args: string[]): string {
   return execFileSync('docker', ['compose', '-f', 'deploy/compose.yml', ...args], {
     encoding: 'utf8',
