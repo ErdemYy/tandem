@@ -98,10 +98,31 @@ say what eight bytes can.
 | seph-blog1      | 15.4 MB | 4.0 MB | 3.9×  |
 | automerge-paper | 22.8 MB | 3.3 MB | 6.9×  |
 
-This is the clearest remaining gap and it is not close. Every block is a JavaScript
-object holding a string, an origin object and a tree node with seven fields; Yjs packs
-the equivalent into far less. Nothing in Phase 6 addressed it, and no claim is made that
-it is nearly solved.
+Every block is a JavaScript object holding a string, an origin object and a tree node
+with seven fields; Yjs packs the equivalent into far less. But most of those blocks are
+not live text at all — 85% to 94% of them are tombstones, holding one deleted character
+each — and collecting them changes the picture completely.
+
+### After tombstone collection
+
+Collected with a frontier covering everything, which is the ceiling rather than what a
+running system takes ([ADR-0011](adr/0011-tombstone-collection.md)):
+
+| trace           | uncollected | collected  | Yjs    |
+| --------------- | ----------- | ---------- | ------ |
+| sveltecomponent | 6.7 MB      | **0.3 MB** | 1.2 MB |
+| rustcode        | 27.9 MB     | **0.8 MB** | 2.5 MB |
+| automerge-paper | 22.8 MB     | **2.6 MB** | 3.3 MB |
+
+The encoded state falls with it: 140 KB → 22 KB, 619 KB → 87 KB, 281 KB → 155 KB. The
+text is identical in every case, which is checked rather than assumed.
+
+Two things to be honest about before quoting these. **The comparison is not
+like-for-like**: Yjs keeps its own tombstones and offers no equivalent sweep, so the
+right reading is "collection recovers most of what tombstones cost", not "this beats
+Yjs on memory". And **these are ceilings**. The server sweeps every five minutes against
+a frontier built from what replicas have actually reported, which lags; a busy document
+collects less and collects late. What the live saving is has not been measured yet.
 
 ## Merging concurrent operations
 

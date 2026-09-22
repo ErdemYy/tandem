@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 
-import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNull, or, sql } from 'drizzle-orm';
+
+import type { VersionVector } from '@tandem/crdt';
 
 import type { Database } from '../db/client.js';
 import {
@@ -308,5 +310,55 @@ export class DocumentRepository {
       .limit(1);
 
     return confirmed?.userId === userId;
+  }
+
+  /**
+   * Records what a replica says it holds, and that it is still there.
+   *
+   * Taken from the replica's own report rather than from what the server believes it has
+   * sent. The frontier is a *lower* bound by construction, and an optimistic one would
+   * collect characters somebody still has — the one failure collection must not produce.
+   */
+  async recordReplicaProgress(
+    documentId: string,
+    clientId: string,
+    versionVector: VersionVector,
+  ): Promise<void> {
+    await this.#db
+      .update(docReplicas)
+      .set({ versionVector, lastSeenAt: new Date() })
+      .where(and(eq(docReplicas.documentId, documentId), eq(docReplicas.clientId, clientId)));
+  }
+
+  /**
+   * What every replica that still counts is known to hold.
+   *
+   * The element-wise minimum over replicas seen within `staleAfterMs`. A replica missing
+   * a client entirely contributes zero for it, which is what makes the minimum a lower
+   * bound rather than an average.
+   *
+   * Replicas older than that are left out deliberately. Ids are minted per browser tab
+   * and never return once the tab closes, so counting them all would hold the frontier at
+   * zero for ever because of a tab opened once, months ago. A replica that does come back
+   * after being left out is refused and reconciles at the level of text (ADR-0011).
+   */
+  async stabilityFrontier(documentId: string, staleAfterMs: number): Promise<VersionVector> {
+    const since = new Date(Date.now() - staleAfterMs);
+    const rows = await this.#db
+      .select({ versionVector: docReplicas.versionVector })
+      .from(docReplicas)
+      .where(and(eq(docReplicas.documentId, documentId), gte(docReplicas.lastSeenAt, since)));
+
+    if (rows.length === 0) return {};
+
+    const clients = new Set<string>();
+    for (const row of rows)
+      for (const client of Object.keys(row.versionVector)) clients.add(client);
+
+    const frontier: VersionVector = {};
+    for (const client of clients) {
+      frontier[client] = Math.min(...rows.map((row) => row.versionVector[client] ?? 0));
+    }
+    return frontier;
   }
 }

@@ -82,6 +82,18 @@ not done, but note the scope: this ADR changes `encodeState` only. The WebSocket
 is still JSON (ADR-0004), because its messages are individual operations where the
 per-message overhead is a few bytes and inspectability is worth more.
 
+### Format 2: the collected ranges
+
+Added with tombstone collection ([ADR-0011](0011-tombstone-collection.md)). Collection
+removes characters outright, which leaves a hole in the removing replica's sequence
+numbers; causal delivery requires those to be contiguous, so a snapshot that did not name
+the collected ids could not be reloaded — every operation after the hole would wait for a
+character that was never coming. Format 2 appends those ranges and nothing else.
+
+Format 1 is still read and simply has nothing collected, which keeps the rule this ADR
+started with: the version is the first byte, and old snapshots outlive the code that
+wrote them.
+
 ## Consequences
 
 - **Verified against real stored data, not only in tests.** After this change the

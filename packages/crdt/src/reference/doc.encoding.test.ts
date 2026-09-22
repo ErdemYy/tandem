@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { encodeJsonState, STATE_FORMAT_BINARY } from '../binary/state.js';
+import { encodeJsonState, STATE_FORMAT_COLLECTED } from '../binary/state.js';
 import { applyCommand, editCommands, fuzzRuns } from './doc.testkit.js';
 import { Doc } from './doc.js';
 
@@ -74,7 +74,7 @@ describe('Doc — snapshots', () => {
     // byte rather than the first JSON field. See ADR-0010.
     const doc = new Doc('A');
     doc.insert(0, 'hi');
-    expect(doc.encodeState()[0]).toBe(STATE_FORMAT_BINARY);
+    expect(doc.encodeState()[0]).toBe(STATE_FORMAT_COLLECTED);
 
     const bogusBinary = Uint8Array.from([99, 0, 0, 0]);
     expect(() => Doc.decodeState(bogusBinary, 'B')).toThrow(/format/i);

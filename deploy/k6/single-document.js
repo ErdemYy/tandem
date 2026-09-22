@@ -22,7 +22,15 @@ import ws from 'k6/ws';
 import { check, sleep } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
 
-import { createDocument, readAllText, register, replica, socketUrl, wsTicket } from './lib.js';
+import {
+  createDocument,
+  pingWith,
+  readAllText,
+  register,
+  replica,
+  socketUrl,
+  wsTicket,
+} from './lib.js';
 
 const propagation = new Trend('tandem_propagation_ms', true);
 const sent = new Counter('tandem_markers_sent');
@@ -145,9 +153,11 @@ export default function (data) {
       Math.max(1, Math.round(1000 / RATE)),
     );
 
-    // Presence, because real clients send it and it shares the same bus.
+    // Presence, because real clients send it and it shares the same bus. The version
+    // vector rides along exactly as the browser client sends it, so the collection
+    // frontier advances under load rather than only in tests.
     socket.setInterval(() => {
-      socket.send(JSON.stringify({ t: 'ping' }));
+      socket.send(pingWith(me.versionVector()));
     }, 5000);
 
     socket.setTimeout(

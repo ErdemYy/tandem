@@ -71,6 +71,15 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
   const [sharing, setSharing] = useState(false);
   const [showingHistory, setShowingHistory] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Bumped to tear the editor down and build it again as a fresh replica.
+   *
+   * Used when the server refuses this replica as too far behind: the only way back is a
+   * new replica id and a clean sync, and `pendingReconciliation` carries the text this
+   * one was showing across the rebuild so the work can be put back.
+   */
+  const [reloadKey, setReloadKey] = useState(0);
+  const pendingReconciliation = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -140,7 +149,25 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
             if (view !== null) applyRemotePatches(view, patches);
             persistence?.schedule();
           },
-          onStatus: setStatus,
+          onStatus: (next) => {
+            setStatus(next);
+            // Once synced, put back whatever the refused replica was showing. The diff
+            // is applied as an ordinary edit, which is the same path a restore takes.
+            if (next !== 'synced') return;
+            const recovering = pendingReconciliation.current;
+            if (recovering === null) return;
+            pendingReconciliation.current = null;
+            queueMicrotask(() => {
+              const current = viewRef.current;
+              if (current === null) return;
+              const change = replacementFor(current.state.doc.toString(), recovering);
+              if (change === null) return;
+              current.dispatch({
+                changes: { from: change.at, to: change.at + change.remove, insert: change.insert },
+              });
+              setError(null);
+            });
+          },
           onPending: setPending,
           onRole: (granted) => {
             setRole(granted);
@@ -150,6 +177,26 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
             const resolved = resolvePeers(doc, peers);
             setPeerCount(resolved.length);
             if (view !== null) showPeerCursors(view, resolved);
+          },
+          onStale: (localText) => {
+            // This replica has been away long enough that the characters its edits are
+            // anchored to have been collected, so its operations can no longer be
+            // placed. The work is not lost. The page starts a fresh replica, syncs, and
+            // re-applies the difference between the server's text and the text this one
+            // was showing — which is the restore path, pointed the other way.
+            //
+            // The consequence to be honest about: the merge is at the level of text, so
+            // offline work lands as a block rather than interleaved with whatever
+            // happened meanwhile. For edits made days ago, that is the right answer.
+            try {
+              sessionStorage.removeItem(`tandem.clientId.${docId}`);
+            } catch {
+              /* private browsing; a fresh id is generated anyway */
+            }
+            void store.remove(key);
+            setError('This copy was too far behind; your changes are being re-applied.');
+            pendingReconciliation.current = localText;
+            setReloadKey((current) => current + 1);
           },
           onError: (code, message) => {
             setError(`${code}: ${message}`);
@@ -230,7 +277,8 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
       view?.destroy();
       viewRef.current = null;
     };
-  }, [docId, me.displayName, me.id]);
+    // `reloadKey` is a dependency so that bumping it rebuilds the replica from scratch.
+  }, [docId, me.displayName, me.id, reloadKey]);
 
   async function rename(next: string): Promise<void> {
     setTitle(next);

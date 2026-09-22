@@ -33,8 +33,25 @@ import { Reader, Writer } from './codec.js';
 /** JSON, written by every release up to this one. Still readable, never written. */
 export const STATE_FORMAT_JSON = 0;
 
-/** The binary format. */
+/** The binary format, as first written. */
 export const STATE_FORMAT_BINARY = 1;
+
+/**
+ * The binary format with collected ranges.
+ *
+ * Tombstone collection removes characters outright, which leaves a hole in the removing
+ * replica's sequence numbers. Causal delivery requires those to arrive contiguously, so
+ * a snapshot that did not say which ids had been collected could not be reloaded at all:
+ * every operation after the hole would wait for a character that is never coming.
+ *
+ * Format 1 snapshots are still read — they simply have nothing collected.
+ */
+export const STATE_FORMAT_COLLECTED = 2;
+
+/** An update, plus the id ranges a collecting replica has removed for good. */
+export interface DecodedState extends Update {
+  readonly collected: readonly DeleteRange[];
+}
 
 interface JsonState {
   readonly v: number;
@@ -53,9 +70,12 @@ const ORIGIN_NULL = 0;
 const ORIGIN_PREVIOUS_CHARACTER = 1;
 const ORIGIN_EXPLICIT = 2;
 
-export function encodeBinaryState(update: Update): Uint8Array {
+export function encodeBinaryState(
+  update: Update,
+  collected: readonly DeleteRange[] = [],
+): Uint8Array {
   const writer = new Writer();
-  writer.byte(STATE_FORMAT_BINARY);
+  writer.byte(STATE_FORMAT_COLLECTED);
 
   // Client table. Insertion order, so the first replica seen is index 0.
   const clients = new Map<string, number>();
@@ -71,6 +91,7 @@ export function encodeBinaryState(update: Update): Uint8Array {
     if (op.origin !== null) indexOf(op.origin.client);
   }
   for (const range of update.deletes) indexOf(range.client);
+  for (const range of collected) indexOf(range.client);
 
   writer.varint(clients.size);
   for (const client of clients.keys()) writer.string(client);
@@ -116,13 +137,20 @@ export function encodeBinaryState(update: Update): Uint8Array {
     previousDeleteClient = client;
   }
 
+  writer.varint(collected.length);
+  for (const range of collected) {
+    writer.varint(indexOf(range.client));
+    writer.varint(range.seq);
+    writer.varint(range.len);
+  }
+
   return writer.finish();
 }
 
-export function decodeBinaryState(bytes: Uint8Array): Update {
+export function decodeBinaryState(bytes: Uint8Array): DecodedState {
   const reader = new Reader(bytes);
   const version = reader.byte();
-  if (version !== STATE_FORMAT_BINARY) {
+  if (version !== STATE_FORMAT_BINARY && version !== STATE_FORMAT_COLLECTED) {
     throw new Error(`Unsupported binary snapshot version ${String(version)}`);
   }
 
@@ -173,7 +201,19 @@ export function decodeBinaryState(bytes: Uint8Array): Update {
     previousDeleteClient = index;
   }
 
-  return { inserts, deletes };
+  const collected: DeleteRange[] = [];
+  if (version === STATE_FORMAT_COLLECTED) {
+    const collectedCount = reader.varint();
+    for (let i = 0; i < collectedCount; i += 1) {
+      collected.push({
+        client: clientAt(reader.varint()),
+        seq: reader.varint(),
+        len: reader.varint(),
+      });
+    }
+  }
+
+  return { inserts, deletes, collected };
 }
 
 /** The old format, kept readable. */
@@ -193,7 +233,7 @@ export function encodeJsonState(update: Update): Uint8Array {
  * from 1, so the two cannot be confused now or for the next hundred and twenty-one
  * format versions.
  */
-export function decodeAnyState(bytes: Uint8Array): Update {
+export function decodeAnyState(bytes: Uint8Array): DecodedState {
   const first = bytes[0];
   if (first === undefined) throw new Error('Corrupt snapshot: no data');
 
@@ -202,10 +242,12 @@ export function decodeAnyState(bytes: Uint8Array): Update {
     if (state.v !== STATE_FORMAT_JSON) {
       throw new Error(`Unsupported snapshot format version ${String(state.v)}`);
     }
-    return { inserts: state.inserts, deletes: state.deletes };
+    return { inserts: state.inserts, deletes: state.deletes, collected: [] };
   }
 
-  if (first === STATE_FORMAT_BINARY) return decodeBinaryState(bytes);
+  if (first === STATE_FORMAT_BINARY || first === STATE_FORMAT_COLLECTED) {
+    return decodeBinaryState(bytes);
+  }
 
   throw new Error(`Unsupported snapshot format byte 0x${first.toString(16)}`);
 }

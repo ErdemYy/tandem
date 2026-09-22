@@ -1,4 +1,4 @@
-import type { Update } from '@tandem/crdt';
+import { CollectedOriginError, type Update, type VersionVector } from '@tandem/crdt';
 import {
   CLOSE_CODES,
   ERROR_CODES,
@@ -46,6 +46,8 @@ export interface ConnectionDeps {
   /** Resolves the room for a document, loading it from storage if necessary. */
   readonly openRoom: (documentId: string) => Promise<DocRoom>;
   readonly onClose?: (connection: Connection) => void;
+  /** Called whenever a replica reports what it holds, for the collection frontier. */
+  readonly onProgress?: (connection: Connection, versionVector: VersionVector) => void;
   /** Injected so tests can drive time instead of waiting for it. */
   readonly now?: () => number;
   /**
@@ -106,6 +108,11 @@ export class Connection implements RoomMember {
     this.#deps = deps;
     this.#now = deps.now ?? (() => Date.now());
     this.#bucket = new TokenBucket(120, 60, this.#now());
+  }
+
+  /** The document this connection joined, or null before `join`. */
+  get documentId(): string | null {
+    return this.#room?.docId ?? null;
   }
 
   get clientId(): string {
@@ -173,6 +180,10 @@ export class Connection implements RoomMember {
         return;
 
       case 'ping':
+        // The vector rides along so a long-lived connection keeps reporting what it
+        // holds. Tombstone collection takes the minimum across replicas, and without
+        // this a client that never reconnects would only ever report once, at `join`.
+        if (message.sv !== undefined) this.#deps.onProgress?.(this, message.sv);
         this.#send({ t: 'pong' });
         return;
     }
@@ -275,7 +286,21 @@ export class Connection implements RoomMember {
       return;
     }
 
-    room.submit(this, update, mid);
+    try {
+      room.submit(this, update, mid);
+    } catch (error: unknown) {
+      if (!(error instanceof CollectedOriginError)) throw error;
+      // This replica has been away long enough that the characters its edits are
+      // anchored to have been collected, and their place in the order went with them.
+      // Nothing is lost: the client starts fresh and re-applies the difference between
+      // its text and the server's as a new edit. See ADR-0011.
+      this.#fail(
+        ERROR_CODES.staleReplica,
+        'this replica is too far behind; reconcile and reconnect',
+        CLOSE_CODES.staleReplica,
+      );
+      return;
+    }
 
     if (room.pendingCount > LIMITS.maxPendingOps) {
       this.#fail(ERROR_CODES.tooLarge, 'too many unresolved operations', CLOSE_CODES.tooLarge);

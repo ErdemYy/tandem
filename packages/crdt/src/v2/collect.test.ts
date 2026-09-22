@@ -122,6 +122,41 @@ describe('collect', () => {
     expect(collecting.blockCount).toBeLessThan(keeping.blockCount);
   });
 
+  it('round-trips a collected document through a snapshot', () => {
+    // The test that was missing, and the bug it would have caught was found in a running
+    // cluster instead: a collected document could not be reloaded at all. Surviving
+    // blocks keep the origin they were created with, and after collection some of those
+    // point at characters that are gone, so replaying the snapshot into a fresh replica
+    // left operations it could never place.
+    const doc = new DocV2('A');
+    doc.insert(0, 'keep THROW-THIS-AWAY keep');
+    doc.delete(4, 16);
+    expect(doc.collect(doc.versionVector()).elements).toBe(16);
+
+    const restored = DocV2.decodeState(doc.encodeState(), 'B');
+
+    expect(restored.toString()).toBe(doc.toString());
+    expect(restored.pendingCount).toBe(0);
+  });
+
+  it('round-trips a collected document that several replicas wrote', () => {
+    const a = new DocV2('A');
+    const b = new DocV2('B');
+    const seeded = a.insert(0, 'one two three four');
+    b.applyUpdate(seeded);
+    a.applyUpdate(b.insert(7, 'AND '));
+    b.applyUpdate(a.insert(0, 'X'));
+    a.applyUpdate(b.delete(5, 6));
+    b.applyUpdate({ inserts: [], deletes: [] });
+
+    const stable = frontier([a, b]);
+    a.collect(stable);
+
+    const restored = DocV2.decodeState(a.encodeState(), 'C');
+    expect(restored.toString()).toBe(a.toString());
+    expect(restored.pendingCount).toBe(0);
+  });
+
   it('never diverges from a replica that keeps everything', () => {
     // Three replicas edit, exchange and collect; three more see exactly the same
     // operations and collect nothing. They must read the same document.

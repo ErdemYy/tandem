@@ -149,6 +149,15 @@ export class DocV2 {
   }
   /** Elements collected so far. Reported, because the point of collecting is a number. */
   #collected = 0;
+  /**
+   * The id ranges collection has removed, per replica, ordered and coalesced.
+   *
+   * Carried in the snapshot. Without it a collected document cannot be reloaded: causal
+   * delivery requires a replica's sequence numbers to arrive contiguously, and
+   * collection leaves a hole where the removed characters were. A fresh replica reading
+   * the snapshot would wait for characters that are never coming, for ever.
+   */
+  #collectedRanges = new Map<ClientId, { from: number; to: number }[]>();
 
   constructor(clientId: ClientId) {
     this.clientId = clientId;
@@ -346,9 +355,15 @@ export class DocV2 {
   }
 
   #tryIntegrate(op: InsertOp, patches: Patch[]): boolean {
-    const expected = this.#version.get(op.id.client) ?? 0;
+    let expected = this.#version.get(op.id.client) ?? 0;
     if (expected >= op.id.seq + op.value.length) return true;
-    if (expected < op.id.seq) return false;
+    if (expected < op.id.seq) {
+      // A hole left by collection is not a missing dependency: those characters are gone
+      // for good, and waiting for them would stall every operation after them for ever.
+      if (!this.#gapIsCollected(op.id.client, expected, op.id.seq)) return false;
+      this.#version.set(op.id.client, op.id.seq);
+      expected = op.id.seq;
+    }
 
     const skip = expected - op.id.seq;
     const origin: OpId | null =
@@ -546,16 +561,116 @@ export class DocV2 {
         this.#deleted.delete(key({ client: block.client, seq: block.startSeq + k }));
       }
 
+      this.#recordCollected(block);
       elements += block.value.length;
       this.#tombstones -= block.value.length;
       this.#collected += block.value.length;
     }
+
+    if (doomed.length > 0) this.#repointOrigins();
 
     for (const [client, seq] of Object.entries(stable)) {
       this.#collectedBelow[client] = Math.max(this.#collectedBelow[client] ?? 0, seq);
     }
 
     return { blocks: doomed.length, elements };
+  }
+
+  /**
+   * Re-points surviving blocks whose origin was collected.
+   *
+   * Without this a collected document cannot be reloaded at all. A block keeps the
+   * origin it was created with, and once that character is collected the snapshot
+   * describes operations that refer to something no longer in it — replaying one into a
+   * fresh replica leaves it in the pending buffer for ever, and `decodeState` rejects
+   * the whole snapshot as corrupt. It was found in a running cluster rather than here,
+   * because there was no test that reloaded a collected document.
+   *
+   * This is **not** the redirect that ADR-0011 rejects, though it looks like it. That one
+   * tried to decide where a *future* operation belongs, which needs ordering information
+   * collection has thrown away. This one only relabels a block that is already in its
+   * final place: everything between it and its new origin has been collected, so on
+   * replay there is nothing that could come between them, and the order is reproduced
+   * exactly.
+   */
+  /** Whether every id in `[from, to)` for this replica has been collected. */
+  #gapIsCollected(client: ClientId, from: number, to: number): boolean {
+    const ranges = this.#collectedRanges.get(client);
+    if (ranges === undefined) return false;
+
+    let covered = from;
+    for (const range of ranges) {
+      if (range.to < covered) continue;
+      if (range.from > covered) return false;
+      covered = range.to + 1;
+      if (covered >= to) return true;
+    }
+    return covered >= to;
+  }
+
+  /** Remembers a removed range, merging it with an adjacent one where it abuts. */
+  #recordCollected(block: Block): void {
+    const ranges = this.#collectedRanges.get(block.client) ?? [];
+    if (ranges.length === 0) this.#collectedRanges.set(block.client, ranges);
+
+    const from = block.startSeq;
+    const to = block.startSeq + block.value.length - 1;
+
+    const touching = ranges.find((range) => range.to + 1 === from || range.from - 1 === to);
+    if (touching !== undefined) {
+      touching.from = Math.min(touching.from, from);
+      touching.to = Math.max(touching.to, to);
+      return;
+    }
+    ranges.push({ from, to });
+    ranges.sort((a, b) => a.from - b.from);
+  }
+
+  /** The collected ranges, as the snapshot carries them. */
+  collectedRanges(): DeleteRange[] {
+    const out: DeleteRange[] = [];
+    for (const [client, ranges] of this.#collectedRanges) {
+      for (const range of ranges) {
+        out.push({ client, seq: range.from, len: range.to - range.from + 1 });
+      }
+    }
+    return out.sort((a, b) =>
+      a.client === b.client ? a.seq - b.seq : a.client < b.client ? -1 : 1,
+    );
+  }
+
+  /**
+   * Treats a range as received without materialising it.
+   *
+   * What a fresh replica does with the collected ranges in a snapshot: the characters
+   * are gone for good, so the gap they leave in the sequence numbers must be closed or
+   * everything after it waits for ever.
+   */
+  #absorbCollected(ranges: readonly DeleteRange[]): void {
+    for (const range of ranges) {
+      const end = range.seq + range.len;
+      // Deliberately *not* advancing `#version` past the range. Doing so would mark the
+      // operations before it as already held too, and they would be skipped instead of
+      // replayed — the document would come back missing its first characters. The gap is
+      // closed where it is checked instead, in `#gapIsCollected`.
+      this.#collectedBelow[range.client] = Math.max(this.#collectedBelow[range.client] ?? 0, end);
+      const existing = this.#collectedRanges.get(range.client) ?? [];
+      if (existing.length === 0) this.#collectedRanges.set(range.client, existing);
+      existing.push({ from: range.seq, to: end - 1 });
+      existing.sort((a, b) => a.from - b.from);
+      this.#collected += range.len;
+    }
+  }
+
+  #repointOrigins(): void {
+    let previous: Block | null = null;
+
+    for (const block of this.#tree.values()) {
+      if (block.origin !== null && this.#locate(block.origin) === null) {
+        block.origin = previous === null ? null : lastId(previous);
+      }
+      previous = block;
+    }
   }
 
   /** Elements collected over this replica's lifetime. */
@@ -745,12 +860,16 @@ export class DocV2 {
   // -------------------------------------------------------------------- snapshots
 
   encodeState(): Uint8Array {
-    return encodeBinaryState(this.updateSince({}));
+    return encodeBinaryState(this.updateSince({}), this.collectedRanges());
   }
 
   static decodeState(bytes: Uint8Array, clientId: ClientId): DocV2 {
     const doc = new DocV2(clientId);
-    doc.applyUpdate(decodeAnyState(bytes));
+    const state = decodeAnyState(bytes);
+    // Before anything is replayed: the gaps these leave have to be closed first, or the
+    // operations after them have a dependency that can never be satisfied.
+    doc.#absorbCollected(state.collected);
+    doc.applyUpdate(state);
     if (doc.pendingCount !== 0) {
       throw new Error(
         `Corrupt snapshot: ${String(doc.pendingCount)} operations could not be applied`,

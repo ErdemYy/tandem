@@ -1,5 +1,6 @@
 import type { SequenceDoc, Patch, Update } from '@tandem/crdt';
 import {
+  ERROR_CODES,
   PROTOCOL_VERSION,
   encodeClientMessage,
   parseServerMessage,
@@ -61,6 +62,14 @@ export interface SyncClientOptions {
   /** Where everyone else's cursors are. */
   readonly onPeers?: (peers: Record<string, AwarenessState>) => void;
   readonly onError?: (code: string, message: string) => void;
+  /**
+   * Called when the server refuses this replica as too far behind.
+   *
+   * Carries the text as this replica has it, which is everything needed to put the work
+   * back: a fresh replica syncs, and the difference between the two is applied as an
+   * ordinary edit. See ADR-0011.
+   */
+  readonly onStale?: (localText: string) => void;
   /** Injected in tests. Defaults to a real WebSocket. */
   readonly openSocket?: (url: string) => SocketLike;
   /** Injected in tests, so backoff does not mean waiting for it. */
@@ -271,7 +280,10 @@ export class SyncClient {
         socket.close();
         return;
       }
-      this.#send({ t: 'ping' });
+      // The vector rides along so the server can work out what every replica holds and
+      // free the tombstones nobody needs any more. A connection that stayed open for a
+      // week would otherwise have reported its progress exactly once, at `join`.
+      this.#send({ t: 'ping', sv: this.#options.doc.versionVector() });
     }, this.#pingIntervalMs);
   }
 
@@ -356,6 +368,13 @@ export class SyncClient {
         return;
 
       case 'error':
+        if (message.code === ERROR_CODES.staleReplica) {
+          // This replica has been away long enough that the characters its edits are
+          // anchored to are gone. Its work is not: the page reloads as a new replica and
+          // re-applies the difference between its text and the server's as a fresh edit.
+          this.#options.onStale?.(this.#options.doc.toString());
+          return;
+        }
         this.#options.onError?.(message.code, message.message);
         return;
 

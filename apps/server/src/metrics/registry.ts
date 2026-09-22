@@ -95,6 +95,12 @@ export const antiEntropyRepairs = new Counter({
 
 let busState: (() => boolean) | null = null;
 
+export const tombstonesCollected = new Counter({
+  name: 'tandem_tombstones_collected_total',
+  help: 'Deleted characters freed once every replica was known to have them',
+  registers: [registry],
+});
+
 export const busConnected = new Gauge({
   name: 'tandem_bus_connected',
   help: 'Whether the cluster bus is connected (1) or not (0)',

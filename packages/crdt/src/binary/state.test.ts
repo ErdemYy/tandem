@@ -10,6 +10,7 @@ import {
   encodeBinaryState,
   encodeJsonState,
   STATE_FORMAT_BINARY,
+  STATE_FORMAT_COLLECTED,
 } from './state.js';
 
 /**
@@ -104,7 +105,10 @@ describe('the binary snapshot format', () => {
   it('starts with its version byte', () => {
     const doc = new Doc('A');
     doc.insert(0, 'hello');
-    expect(encodeBinaryState(doc.updateSince({}))[0]).toBe(STATE_FORMAT_BINARY);
+    // Written as format 2 now, which carries the collected ranges as well. Format 1 is
+    // still read — the constant stays exported for exactly that reason.
+    expect(encodeBinaryState(doc.updateSince({}))[0]).toBe(STATE_FORMAT_COLLECTED);
+    expect(STATE_FORMAT_BINARY).toBe(1);
   });
 
   it('round-trips a document', () => {
@@ -208,7 +212,29 @@ describe('reading either format', () => {
     const update = doc.updateSince({});
 
     expect(encodeJsonState(update)[0]).toBe(0x7b);
-    expect(encodeBinaryState(update)[0]).toBe(STATE_FORMAT_BINARY);
+    expect(encodeBinaryState(update)[0]).toBe(STATE_FORMAT_COLLECTED);
+  });
+
+  it('still reads a format 1 snapshot, which has no collected section', () => {
+    // Format 2 appends the collected ranges and nothing else, so a format 1 buffer is
+    // this one with the trailing empty section removed and the version byte rewound.
+    // Built that way rather than from a checked-in fixture because the fixture would
+    // stop being a format 1 snapshot the moment the earlier sections changed.
+    const doc = new Doc('A');
+    doc.insert(0, 'written before collection existed');
+    doc.delete(0, 8);
+
+    const current = encodeBinaryState(doc.updateSince({}));
+    expect(current[current.length - 1]).toBe(0); // the empty collected count
+    const asFormatOne = current.slice(0, current.length - 1);
+    asFormatOne[0] = STATE_FORMAT_BINARY;
+
+    const decoded = decodeAnyState(asFormatOne);
+    expect(decoded.collected).toEqual([]);
+
+    const rebuilt = new Doc('B');
+    rebuilt.applyUpdate(decoded);
+    expect(rebuilt.toString()).toBe(doc.toString());
   });
 
   it('refuses anything it does not recognise', () => {

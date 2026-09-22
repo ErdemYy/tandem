@@ -77,6 +77,17 @@ export function wsTicket(session, docId) {
   return JSON.parse(response.body).ticket;
 }
 
+/**
+ * A ping, carrying what this replica holds.
+ *
+ * The real client sends the vector on every ping so the server can work out what every
+ * replica has and free the tombstones nobody needs. A load generator that sent a bare
+ * ping would quietly exercise a different code path from the product.
+ */
+export function pingWith(versionVector) {
+  return JSON.stringify({ t: 'ping', sv: versionVector });
+}
+
 export function socketUrl() {
   return wsUrl('/ws');
 }
@@ -146,6 +157,10 @@ export function replica(clientId) {
     /** Raises the clock to stay above what has been seen from others. */
     observe(seenLamport) {
       if (seenLamport > lamport) lamport = seenLamport;
+    },
+    /** What this replica has produced, which is all it can truthfully claim. */
+    versionVector() {
+      return seq === 0 ? {} : { [clientId]: seq };
     },
   };
 }

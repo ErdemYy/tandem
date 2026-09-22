@@ -1,4 +1,4 @@
-import { Doc } from '@tandem/crdt';
+import { Doc, SequenceDoc } from '@tandem/crdt';
 import {
   CLOSE_CODES,
   LIMITS,
@@ -105,11 +105,30 @@ class Client {
     if (result.status !== 201) throw new Error(`register failed: ${JSON.stringify(result.json)}`);
   }
 
+  async createDocument(title = 'Notes'): Promise<string> {
+    const created = await this.call('POST', '/docs', { title });
+    return (created.json as { id: string }).id;
+  }
+
   async ticketFor(docId: string): Promise<string> {
     const result = await this.call('POST', '/ws-ticket', { docId });
     const ticket = (result.json as { ticket?: string }).ticket;
     if (ticket === undefined) throw new Error(`no ticket: ${JSON.stringify(result.json)}`);
     return ticket;
+  }
+}
+
+/** Retries an assertion until it holds, for state that settles asynchronously. */
+async function expectEventually(check: () => void, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      check();
+      return;
+    } catch (error: unknown) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
   }
 }
 
@@ -509,6 +528,79 @@ describe('abuse limits, over a real socket', () => {
 
     const closed = await socket.waitForClose();
     expect(closed.code).toBe(1009); // RFC 6455: message too big
+  });
+});
+
+describe('tombstone collection', () => {
+  it('frees deleted characters once every replica has them, and keeps the text', async () => {
+    const app = await startServer();
+    const client = new Client(app, freshEmail());
+    await client.register('Alice');
+    const docId = await client.createDocument();
+
+    const socket = await new Socket(portOf(app)).open();
+    socket.join('alice', docId, await client.ticketFor(docId));
+    await socket.waitFor('sync');
+
+    const doc = new SequenceDoc('alice');
+    socket.send({ t: 'update', mid: 1, update: doc.insert(0, 'hello cruel world') });
+    socket.send({ t: 'update', mid: 2, update: doc.delete(5, 6) });
+
+    // Waited for by watching the room rather than by counting acks: `waitFor` returns
+    // the first message of a kind it has already seen, so a second `waitFor('ack')`
+    // answers with the first one and proves nothing.
+    const room = app.gateway.room(docId)!;
+    await expectEventually(() => {
+      expect(room.doc.toString()).toBe('hello world');
+    });
+    expect(room.doc.deletedCount).toBe(6);
+
+    // The frontier comes from what replicas report, so nothing is collectable until this
+    // one says what it holds. That is the whole safety condition, and it is why the ping
+    // carries a version vector at all.
+    socket.send({ t: 'ping', sv: doc.versionVector() });
+    await socket.waitFor('pong');
+
+    const freed = await app.gateway.collectAll();
+
+    expect(freed).toBe(6);
+    expect(room.doc.deletedCount).toBe(0);
+    expect(room.doc.toString()).toBe('hello world');
+    socket.close();
+  });
+
+  it('collects nothing while a replica has not said what it holds', async () => {
+    // A second replica exists and has reported nothing, so the minimum is zero and every
+    // character is still somebody's business.
+    const app = await startServer();
+    const client = new Client(app, freshEmail());
+    await client.register('Alice');
+    const docId = await client.createDocument();
+
+    const first = await new Socket(portOf(app)).open();
+    first.join('alice', docId, await client.ticketFor(docId));
+    await first.waitFor('sync');
+
+    const doc = new SequenceDoc('alice');
+    first.send({ t: 'update', mid: 1, update: doc.insert(0, 'abcdef') });
+    first.send({ t: 'update', mid: 2, update: doc.delete(0, 6) });
+    await expectEventually(() => {
+      expect(app.gateway.room(docId)?.doc.deletedCount).toBe(6);
+    });
+    first.send({ t: 'ping', sv: doc.versionVector() });
+    await first.waitFor('pong');
+
+    // A second tab, which claims its replica id but reports an empty vector.
+    const second = await new Socket(portOf(app)).open();
+    second.join('bob-tab', docId, await client.ticketFor(docId));
+    await second.waitFor('sync');
+
+    const freed = await app.gateway.collectAll();
+
+    expect(freed).toBe(0);
+    expect(app.gateway.room(docId)!.doc.deletedCount).toBe(6);
+    first.close();
+    second.close();
   });
 });
 

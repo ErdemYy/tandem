@@ -1,4 +1,9 @@
-import type { SequenceDoc, Update, VersionVector } from '@tandem/crdt';
+import {
+  CollectedOriginError,
+  type SequenceDoc,
+  type Update,
+  type VersionVector,
+} from '@tandem/crdt';
 import type { AwarenessState } from '@tandem/protocol';
 
 import type { ClusterBus } from '../cluster/bus.js';
@@ -83,7 +88,14 @@ function mergeExcept(entries: readonly BatchEntry[], exclude: RoomMember): Updat
 
 export class DocRoom {
   readonly docId: string;
-  readonly doc: SequenceDoc;
+  /**
+   * Not readonly, because collection can force it to be rebuilt.
+   *
+   * See `#rebuildUncollected`: an instance that has collected a character can be handed
+   * a logged operation that depends on it by a sibling that had not swept yet, and the
+   * only correct answer is to reload the document without collecting.
+   */
+  doc: SequenceDoc;
 
   readonly #store: DocumentStore;
   readonly #options: Required<RoomOptions>;
@@ -94,6 +106,16 @@ export class DocRoom {
   #lastActivity = Date.now();
   /** Operations pulled from the log by anti-entropy rather than heard on the bus. */
   #repairs = 0;
+  /** The replica id this room loads under, kept for rebuilding. */
+  #replicaId: string;
+  /**
+   * Set when a logged operation could not be placed because this room had collected its
+   * origin. Collection is then off for this document until the room is evicted, because
+   * repeating it would repeat the rebuild.
+   */
+  #collectionDisabled = false;
+  /** Elements this room has freed, for the metric. */
+  #collectedElements = 0;
   /**
    * The anti-entropy cursor: everything at or below this `global_seq` has been applied.
    *
@@ -130,6 +152,7 @@ export class DocRoom {
 
   private constructor(
     docId: string,
+    replicaId: string,
     doc: SequenceDoc,
     store: DocumentStore,
     lastGlobalSeq: number,
@@ -137,6 +160,7 @@ export class DocRoom {
     options: RoomOptions,
   ) {
     this.docId = docId;
+    this.#replicaId = replicaId;
     this.doc = doc;
     this.#store = store;
     this.#lastGlobalSeq = lastGlobalSeq;
@@ -154,7 +178,15 @@ export class DocRoom {
   ): Promise<DocRoom> {
     const loaded = await store.load(docId, replicaId);
     const snapshotSeq = await store.latestSnapshotSeq(docId);
-    return new DocRoom(docId, loaded.doc, store, loaded.lastGlobalSeq, snapshotSeq, options);
+    return new DocRoom(
+      docId,
+      replicaId,
+      loaded.doc,
+      store,
+      loaded.lastGlobalSeq,
+      snapshotSeq,
+      options,
+    );
   }
 
   get memberCount(): number {
@@ -437,7 +469,17 @@ export class DocRoom {
     const before = this.doc.versionVector();
     const deletedBefore = this.doc.deletedCount;
 
-    this.doc.applyUpdate(update);
+    try {
+      this.doc.applyUpdate(update);
+    } catch (error: unknown) {
+      if (!(error instanceof CollectedOriginError)) throw error;
+      // A sibling instance accepted this before it had swept, and wrote it to the log.
+      // The operation is legitimate; this replica is the one that threw away what it
+      // needs. Rebuilding without collecting is the correct answer and the reason
+      // collection can be enabled at all across more than one instance — see ADR-0011.
+      void this.#rebuildUncollected();
+      return;
+    }
     this.#lastActivity = Date.now();
     // The broadcast's `global_seq` is not adopted as the cursor: a message that arrived
     // says nothing about the messages that did not. Only a log read can move it.
@@ -480,6 +522,42 @@ export class DocRoom {
       this.doc.updateSince(before).inserts.length + (this.doc.deletedCount - deletedBefore);
     this.#repairs += recovered;
     return recovered;
+  }
+
+  /**
+   * Frees tombstones every replica is known to have deleted.
+   *
+   * The frontier is computed from the shared replica table, so every instance works from
+   * the same numbers — they simply sweep at different moments, which is what
+   * `#rebuildUncollected` exists to absorb.
+   */
+  collect(frontier: VersionVector): number {
+    this.doc.noteFrontier(frontier);
+    if (this.#collectionDisabled) return 0;
+
+    const freed = this.doc.collect(frontier);
+    this.#collectedElements += freed.elements;
+    return freed.elements;
+  }
+
+  /** Elements this room has freed. */
+  get collectedElements(): number {
+    return this.#collectedElements;
+  }
+
+  /**
+   * Reloads the replica from storage and stops collecting this document.
+   *
+   * Expensive and rare. It happens only when this instance collected a character that a
+   * sibling had not, and the sibling logged an operation depending on it; the log still
+   * holds everything, so a fresh load can place it. Collection stays off afterwards
+   * because sweeping again would walk straight back into the same rebuild.
+   */
+  async #rebuildUncollected(): Promise<void> {
+    this.#collectionDisabled = true;
+    const loaded = await this.#store.load(this.docId, this.#replicaId);
+    this.doc = loaded.doc;
+    this.#lastGlobalSeq = Math.max(this.#lastGlobalSeq, loaded.lastGlobalSeq);
   }
 
   async #maybeSnapshot(): Promise<void> {

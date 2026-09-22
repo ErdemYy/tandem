@@ -44,6 +44,17 @@ export interface GatewayOptions {
   readonly sweepIntervalMs?: number;
   /** How often to check the log for operations the bus did not deliver. */
   readonly repairIntervalMs?: number;
+  /** How often to look for collectable tombstones. Rarely: being late only costs memory. */
+  readonly collectIntervalMs?: number;
+  /**
+   * How long a replica may go unheard before it stops holding the frontier back.
+   *
+   * Replica ids are minted per browser tab and never return once the tab closes, so
+   * without a cut-off a single tab opened once would keep a document's tombstones alive
+   * for ever. A replica that comes back after this is refused and reconciles at the
+   * level of text (ADR-0011).
+   */
+  readonly replicaStaleAfterMs?: number;
 }
 
 export class Gateway {
@@ -55,6 +66,7 @@ export class Gateway {
   readonly #bus: ClusterBus;
   readonly #log: Logger;
   readonly #sweeper: ReturnType<typeof setInterval>;
+  readonly #collector: ReturnType<typeof setInterval>;
   readonly #repairer: ReturnType<typeof setInterval>;
   #shuttingDown = false;
 
@@ -63,6 +75,8 @@ export class Gateway {
       roomIdleMs: 60_000,
       sweepIntervalMs: 30_000,
       repairIntervalMs: 5_000,
+      collectIntervalMs: 60_000,
+      replicaStaleAfterMs: 7 * 24 * 60 * 60_000,
       bus: options.bus ?? nullBus(),
       ...options,
     };
@@ -106,6 +120,11 @@ export class Gateway {
       void this.repairAll();
     }, this.#options.repairIntervalMs);
     this.#repairer.unref();
+
+    this.#collector = setInterval(() => {
+      void this.collectAll();
+    }, this.#options.collectIntervalMs);
+    this.#collector.unref();
   }
 
   /** Rooms currently held in memory. */
@@ -143,6 +162,15 @@ export class Gateway {
       {
         authorise: (join) => this.#authorise(join),
         openRoom: (documentId) => this.#openRoom(documentId),
+        onProgress: (which, versionVector) => {
+          const documentId = which.documentId;
+          if (documentId === null) return;
+          // Best effort: a report that fails to land only means the frontier stays
+          // where it was, which is the safe direction.
+          void this.#options.repository
+            .recordReplicaProgress(documentId, which.clientId, versionVector)
+            .catch(() => undefined);
+        },
       },
     );
 
@@ -247,6 +275,38 @@ export class Gateway {
    * Runs on a timer as well as on reconnection, because a single lost message leaves no
    * trace: the bus never knows it failed to deliver, and neither does the receiver.
    */
+  /**
+   * Frees tombstones every replica is known to have deleted, across every open room.
+   *
+   * Runs far less often than the repair sweep: it reads the replica table per document
+   * and walks the whole block tree, and nothing goes wrong if it is late. Collecting
+   * late costs memory; collecting early costs correctness.
+   */
+  async collectAll(): Promise<number> {
+    let freed = 0;
+    for (const room of this.#rooms.values()) {
+      try {
+        freed += await this.#collectRoom(room);
+      } catch (error: unknown) {
+        this.#log.warn({ err: error, docId: room.docId }, 'could not collect tombstones');
+      }
+    }
+    return freed;
+  }
+
+  /** One room, against the frontier every instance computes from the same table. */
+  async #collectRoom(room: DocRoom): Promise<number> {
+    const frontier = await this.#options.repository.stabilityFrontier(
+      room.docId,
+      this.#options.replicaStaleAfterMs,
+    );
+    if (Object.keys(frontier).length === 0) return 0;
+
+    const freed = room.collect(frontier);
+    if (freed > 0) metrics.tombstonesCollected.inc(freed);
+    return freed;
+  }
+
   async repairAll(): Promise<number> {
     let recovered = 0;
     for (const room of [...this.#rooms.values()]) {
@@ -278,6 +338,16 @@ export class Gateway {
     let dropped = 0;
     for (const [documentId, room] of [...this.#rooms]) {
       if (room.memberCount > 0 || now - room.lastActivity < this.#options.roomIdleMs) continue;
+
+      // Collect before the snapshot, not after: the snapshot is what survives the
+      // eviction, so this is the only moment where freeing tombstones becomes permanent
+      // rather than being thrown away with the room. Measured without it, a document
+      // opened for less than a collection interval was never compacted at all — and a
+      // document nobody has open is exactly the one worth compacting.
+      await this.#collectRoom(room).catch((error: unknown) => {
+        this.#log.warn({ err: error, docId: documentId }, 'could not collect before eviction');
+      });
+
       // Snapshot on the way out, so the next load starts from here rather than replaying
       // everything since the last threshold crossing.
       await room.snapshotNow().catch((error: unknown) => {
@@ -317,6 +387,7 @@ export class Gateway {
     this.#shuttingDown = true;
     clearInterval(this.#sweeper);
     clearInterval(this.#repairer);
+    clearInterval(this.#collector);
 
     for (const socket of this.#wss.clients) {
       socket.close(CLOSE_CODES.shuttingDown, 'server shutting down');
