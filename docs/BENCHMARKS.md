@@ -270,6 +270,48 @@ Correctness is unaffected and latency degrades to the sweep interval plus the ti
 takes to drain the backlog. The repair counter is the evidence that the log, not the bus,
 did the work.
 
+## Interleaving vs Fugue
+
+RGA's known weak spot is the pathological case where two writers type into the same
+anchor at the same time. [Fugue][fugue] (Weidner et al., 2023) is designed to be
+_maximally non-interleaving_ on exactly that case. [ADR-0002](adr/0002-rga-sequence-crdt.md)
+committed to measuring the cost rather than assuming it, and [ADR-0013](adr/0013-considered-fugue-kept-rga.md)
+records the result.
+
+A minimal Fugue reference at `packages/crdt/src/fugue-compare/fugue.ts` is driven
+through the same edit scripts as the shipping RGA. The score below is the number of
+maximal same-writer runs the final text contains: two writers who each contribute one
+intact block score 2, two writers who alternate character by character score up to the
+total number of characters written.
+
+[fugue]: https://arxiv.org/abs/2305.00583
+
+| Scenario                                                | RGA              | Fugue                    | RGA score | Fugue score |
+| ------------------------------------------------------- | ---------------- | ------------------------ | --------- | ----------- |
+| Forward typing at the same anchor (2 writers × 5 chars) | `<bravoALPHA>`   | one whole run per writer | 2         | 2           |
+| **Backward typing** at the same anchor (2 × 5 chars)    | `<oAvHaPrLbA>`   | one whole run per writer | **10**    | **2**       |
+| Three writers, one-shot inserts at same anchor          | `xcccbbbaaay`    | chains intact            | 3         | 3           |
+| Backward typing at the same anchor (2 × 10 chars)       | fully alternated | two whole runs           | **20**    | **2**       |
+
+The only case Fugue meaningfully wins is **backward typing at a shared anchor** — two
+writers each typing a word right-to-left into the same spot. Forward typing does not
+interleave in either algorithm because a run's characters form a chain and both
+algorithms treat a chain as one subtree. The three-writer short-run case does not
+interleave in RGA either, because each chain roots at a distinct first character.
+
+RGA is kept: the pathological case is unusual in real editors (CodeMirror, Monaco and
+ProseMirror all report typing as forward inserts), RGA's correctness argument fits in
+a paragraph and is a test, and Fugue's `(parent, side)` would change the wire format
+that every ADR from 0004 onwards depends on. The full reasoning is in
+[ADR-0013](adr/0013-considered-fugue-kept-rga.md), including two RGA-only mitigations
+that were considered and rejected.
+
+Reproduce:
+
+```bash
+pnpm --filter @tandem/crdt exec vitest run src/fugue-compare/
+```
+
 ## What this does not measure
 
 - **Anything about a browser.** These numbers are Node and a load generator. Editor
@@ -280,3 +322,6 @@ did the work.
 - **Sustained load.** The longest run here is forty seconds. Nothing is said about what
   happens after an hour, which is where tombstone growth would start to matter.
 - **Automerge or Loro.** Only Yjs is compared, as the plan allows.
+- **Fugue at scale.** The Fugue reference above is O(N²) and exists only to answer the
+  interleaving-score question. It is not fast enough to run the throughput comparison,
+  and doing so would not tell you anything new — the shipping algorithm is RGA.
