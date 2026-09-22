@@ -1,11 +1,27 @@
 import { randomBytes } from 'node:crypto';
 
-import { and, desc, eq, gt, gte, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, isNull, or, sql } from 'drizzle-orm';
 
 import type { VersionVector } from '@tandem/crdt';
 
+import type { CommentAnchor } from '../db/schema.js';
+
+/** A comment as the API hands it out: no internal ids beyond the author's. */
+export interface Comment {
+  readonly id: string;
+  readonly body: string;
+  readonly anchor: CommentAnchor;
+  /** The text as it read when the comment was written. See the schema for why. */
+  readonly quoted: string;
+  readonly createdAt: string;
+  readonly resolved: boolean;
+  readonly authorId: string;
+  readonly authorName: string;
+}
+
 import type { Database } from '../db/client.js';
 import {
+  comments,
   docReplicas,
   docVersions,
   documentMembers,
@@ -310,6 +326,122 @@ export class DocumentRepository {
       .limit(1);
 
     return confirmed?.userId === userId;
+  }
+
+  // --------------------------------------------------------------------- comments
+
+  /**
+   * Adds a comment on a range.
+   *
+   * Any member may comment, including a viewer. Commenting is not editing: the point of
+   * giving somebody read access to a draft is usually so they can say something about it,
+   * and the socket already refuses their edits (ADR-0002's role rule) whatever they do
+   * here.
+   */
+  async addComment(input: {
+    documentId: string;
+    authorId: string;
+    body: string;
+    anchor: CommentAnchor;
+    quoted: string;
+  }): Promise<Comment> {
+    const [created] = await this.#db.insert(comments).values(input).returning();
+    if (created === undefined) throw new Error('comment insert returned nothing');
+    return this.#withAuthor(created);
+  }
+
+  /** Every comment on a document, oldest first, with its author's display name. */
+  async listComments(documentId: string): Promise<Comment[]> {
+    const rows = await this.#db
+      .select({
+        id: comments.id,
+        body: comments.body,
+        anchor: comments.anchor,
+        quoted: comments.quoted,
+        createdAt: comments.createdAt,
+        resolvedAt: comments.resolvedAt,
+        authorId: comments.authorId,
+        authorName: users.displayName,
+      })
+      .from(comments)
+      .innerJoin(users, eq(users.id, comments.authorId))
+      .where(eq(comments.documentId, documentId))
+      .orderBy(asc(comments.createdAt));
+
+    return rows.map((row) => ({
+      id: row.id,
+      body: row.body,
+      anchor: row.anchor,
+      quoted: row.quoted,
+      createdAt: row.createdAt.toISOString(),
+      resolved: row.resolvedAt !== null,
+      authorId: row.authorId,
+      authorName: row.authorName,
+    }));
+  }
+
+  /** Marks a comment resolved or unresolved. Any member may; it is not a deletion. */
+  async setCommentResolved(
+    documentId: string,
+    commentId: string,
+    userId: string,
+    resolved: boolean,
+  ): Promise<boolean> {
+    const updated = await this.#db
+      .update(comments)
+      .set(
+        resolved
+          ? { resolvedAt: new Date(), resolvedBy: userId }
+          : { resolvedAt: null, resolvedBy: null },
+      )
+      .where(and(eq(comments.documentId, documentId), eq(comments.id, commentId)))
+      .returning({ id: comments.id });
+
+    return updated.length > 0;
+  }
+
+  /**
+   * Deletes a comment.
+   *
+   * Only its author or the document's owner. A comment is somebody's words, and letting
+   * any editor remove them is a different product decision from letting them edit the
+   * text.
+   */
+  async deleteComment(
+    documentId: string,
+    commentId: string,
+    userId: string,
+    isOwner: boolean,
+  ): Promise<boolean> {
+    const where = isOwner
+      ? and(eq(comments.documentId, documentId), eq(comments.id, commentId))
+      : and(
+          eq(comments.documentId, documentId),
+          eq(comments.id, commentId),
+          eq(comments.authorId, userId),
+        );
+
+    const deleted = await this.#db.delete(comments).where(where).returning({ id: comments.id });
+    return deleted.length > 0;
+  }
+
+  async #withAuthor(row: typeof comments.$inferSelect): Promise<Comment> {
+    const [author] = await this.#db
+      .select({ displayName: users.displayName })
+      .from(users)
+      .where(eq(users.id, row.authorId))
+      .limit(1);
+
+    return {
+      id: row.id,
+      body: row.body,
+      anchor: row.anchor,
+      quoted: row.quoted,
+      createdAt: row.createdAt.toISOString(),
+      resolved: row.resolvedAt !== null,
+      authorId: row.authorId,
+      authorName: author?.displayName ?? 'unknown',
+    };
   }
 
   /**

@@ -6,7 +6,7 @@ import {
   Transaction,
   type Extension,
 } from '@codemirror/state';
-import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 
 import { applyChangeSet, patchesToChanges } from './changes.js';
 
@@ -76,11 +76,19 @@ export function collab({ doc, onLocalUpdate, onSelection }: CollabOptions): Exte
  * a viewer who typed would simply be disconnected, which is a poor way to learn that
  * you have read-only access.
  */
+/**
+ * Read-only for a viewer, but still a real editor to sit in.
+ *
+ * `EditorState.readOnly` blocks every modification. `EditorView.editable.of(false)` is
+ * deliberately *not* set with it: that makes the content `contenteditable=false`, which
+ * takes away the caret — and with it the ability to select text with the keyboard at
+ * all. A viewer who cannot select cannot comment, and a keyboard user who cannot select
+ * cannot read carefully either. The server refuses their edits regardless, which is
+ * where the guarantee actually lives.
+ */
 export function setEditable(view: EditorView, editable: boolean): void {
   view.dispatch({
-    effects: editableCompartment.reconfigure(
-      editable ? [] : [EditorState.readOnly.of(true), EditorView.editable.of(false)],
-    ),
+    effects: editableCompartment.reconfigure(editable ? [] : [EditorState.readOnly.of(true)]),
   });
 }
 

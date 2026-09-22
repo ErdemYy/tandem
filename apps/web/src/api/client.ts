@@ -1,3 +1,5 @@
+import type { OpRef } from '@tandem/crdt';
+
 /**
  * The REST client.
  *
@@ -57,6 +59,30 @@ export interface DocumentSummary {
   readonly updatedAt: string;
 }
 
+/** Where a comment is attached: CRDT identities, so it survives edits around it. */
+export interface CommentAnchor {
+  readonly start: OpRef;
+  readonly end: OpRef;
+}
+
+export interface Comment {
+  readonly id: string;
+  readonly body: string;
+  readonly anchor: CommentAnchor;
+  /**
+   * The text as it read when the comment was written.
+   *
+   * Shown when the anchor no longer resolves — the words were deleted, and once they
+   * have also been collected they are gone for good. Without it the comment would be
+   * about nothing.
+   */
+  readonly quoted: string;
+  readonly createdAt: string;
+  readonly resolved: boolean;
+  readonly authorId: string;
+  readonly authorName: string;
+}
+
 export interface VersionSummary {
   readonly id: string;
   readonly label: string | null;
@@ -108,6 +134,14 @@ export const api = {
     request<{ token: string; role: Role }>('POST', `/docs/${id}/share-links`, { role }),
   acceptShareLink: (token: string) =>
     request<{ documentId: string; role: Role }>('POST', `/share/${token}/accept`),
+
+  listComments: (id: string) => request<Comment[]>('GET', `/docs/${id}/comments`),
+  createComment: (id: string, input: { body: string; anchor: CommentAnchor; quoted: string }) =>
+    request<Comment>('POST', `/docs/${id}/comments`, input),
+  setCommentResolved: (id: string, commentId: string, resolved: boolean) =>
+    request<{ ok: true }>('PATCH', `/docs/${id}/comments/${commentId}`, { resolved }),
+  deleteComment: (id: string, commentId: string) =>
+    request<{ ok: true }>('DELETE', `/docs/${id}/comments/${commentId}`),
 
   listVersions: (id: string) => request<VersionSummary[]>('GET', `/docs/${id}/versions`),
   getVersion: (id: string, versionId: string) =>

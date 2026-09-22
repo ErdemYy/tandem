@@ -531,6 +531,148 @@ describe('abuse limits, over a real socket', () => {
   });
 });
 
+describe('comments', () => {
+  const anchor = (seq: number) => ({
+    start: { id: { client: 'alice', seq }, assoc: -1 as const },
+    end: { id: { client: 'alice', seq: seq + 4 }, assoc: -1 as const },
+  });
+
+  async function shared(app: App) {
+    const owner = new Client(app, freshEmail());
+    await owner.register('Owner');
+    const docId = await owner.createDocument();
+
+    const guest = new Client(app, freshEmail());
+    await guest.register('Guest');
+    return { owner, guest, docId };
+  }
+
+  it('stores a comment against a range and reads it back with its author', async () => {
+    const app = await startServer();
+    const { owner, docId } = await shared(app);
+
+    const created = await owner.call('POST', `/docs/${docId}/comments`, {
+      body: 'this sentence is doing too much',
+      anchor: anchor(10),
+      quoted: 'doing too much',
+    });
+    expect(created.status).toBe(201);
+
+    const listed = await owner.call('GET', `/docs/${docId}/comments`);
+    expect(listed.json).toMatchObject([
+      {
+        body: 'this sentence is doing too much',
+        quoted: 'doing too much',
+        resolved: false,
+        authorName: 'Owner',
+        anchor: anchor(10),
+      },
+    ]);
+  });
+
+  it('lets a viewer comment, because commenting is not editing', async () => {
+    const app = await startServer();
+    const { owner, guest, docId } = await shared(app);
+    await owner.call('POST', `/docs/${docId}/members`, { email: guest.email, role: 'viewer' });
+
+    const created = await guest.call('POST', `/docs/${docId}/comments`, {
+      body: 'a reader has thoughts',
+      anchor: anchor(0),
+      quoted: 'hello',
+    });
+
+    expect(created.status).toBe(201);
+    expect((await owner.call('GET', `/docs/${docId}/comments`)).json).toMatchObject([
+      { authorName: 'Guest' },
+    ]);
+  });
+
+  it('hides comments from someone with no access to the document', async () => {
+    const app = await startServer();
+    const { owner, guest, docId } = await shared(app);
+    await owner.call('POST', `/docs/${docId}/comments`, {
+      body: 'private',
+      anchor: anchor(0),
+      quoted: 'x',
+    });
+
+    // 404 rather than 403: telling them it exists would confirm the id.
+    expect((await guest.call('GET', `/docs/${docId}/comments`)).status).toBe(404);
+    expect(
+      (
+        await guest.call('POST', `/docs/${docId}/comments`, {
+          body: 'nope',
+          anchor: anchor(0),
+          quoted: 'x',
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it('resolves and unresolves without deleting anything', async () => {
+    const app = await startServer();
+    const { owner, guest, docId } = await shared(app);
+    await owner.call('POST', `/docs/${docId}/members`, { email: guest.email, role: 'editor' });
+
+    const created = await owner.call('POST', `/docs/${docId}/comments`, {
+      body: 'thoughts',
+      anchor: anchor(0),
+      quoted: 'x',
+    });
+    const commentId = (created.json as { id: string }).id;
+
+    expect(
+      (await guest.call('PATCH', `/docs/${docId}/comments/${commentId}`, { resolved: true }))
+        .status,
+    ).toBe(200);
+    expect((await owner.call('GET', `/docs/${docId}/comments`)).json).toMatchObject([
+      { resolved: true, body: 'thoughts' },
+    ]);
+
+    await guest.call('PATCH', `/docs/${docId}/comments/${commentId}`, { resolved: false });
+    expect((await owner.call('GET', `/docs/${docId}/comments`)).json).toMatchObject([
+      { resolved: false },
+    ]);
+  });
+
+  it('lets only the author or the owner delete a comment', async () => {
+    const app = await startServer();
+    const { owner, guest, docId } = await shared(app);
+    await owner.call('POST', `/docs/${docId}/members`, { email: guest.email, role: 'editor' });
+
+    const third = new Client(app, freshEmail());
+    await third.register('Third');
+    await owner.call('POST', `/docs/${docId}/members`, { email: third.email, role: 'editor' });
+
+    const created = await guest.call('POST', `/docs/${docId}/comments`, {
+      body: "the guest's words",
+      anchor: anchor(0),
+      quoted: 'x',
+    });
+    const commentId = (created.json as { id: string }).id;
+
+    // Another editor may edit the text all day and still not remove somebody's comment.
+    expect((await third.call('DELETE', `/docs/${docId}/comments/${commentId}`)).status).toBe(404);
+    expect((await owner.call('GET', `/docs/${docId}/comments`)).json).toHaveLength(1);
+
+    expect((await guest.call('DELETE', `/docs/${docId}/comments/${commentId}`)).status).toBe(200);
+    expect((await owner.call('GET', `/docs/${docId}/comments`)).json).toHaveLength(0);
+  });
+
+  it('refuses a comment with no body or an anchor it cannot parse', async () => {
+    const app = await startServer();
+    const { owner, docId } = await shared(app);
+
+    for (const payload of [
+      { body: '', anchor: anchor(0), quoted: 'x' },
+      { body: 'fine', anchor: { start: { id: 'wrong' }, end: anchor(0).end }, quoted: 'x' },
+      { body: 'fine', quoted: 'x' },
+    ]) {
+      expect((await owner.call('POST', `/docs/${docId}/comments`, payload)).status).toBe(400);
+    }
+  });
+});
+
 describe('tombstone collection', () => {
   it('frees deleted characters once every replica has them, and keeps the text', async () => {
     const app = await startServer();

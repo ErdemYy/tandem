@@ -3,9 +3,9 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { nanoid } from 'nanoid';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api, type Me, type Role } from '../api/client.js';
+import { api, type Comment, type Me, type Role } from '../api/client.js';
 import { applyRemotePatches, collab, setEditable } from '../editor/collab.js';
 import {
   DocumentPersistence,
@@ -15,11 +15,16 @@ import {
 } from '../offline/store.js';
 import { colorFor, resolvePeers, selectionToRefs } from '../presence/anchors.js';
 import { peerCursors, showPeerCursors } from '../presence/cursors.js';
+import type { SequenceDoc } from '@tandem/crdt';
+
 import { restoreReplica } from '../offline/restore.js';
 import { navigate } from '../routing.js';
 import { SyncClient, type ConnectionStatus } from '../sync/client.js';
 import { ShareDialog } from '../ui/ShareDialog.js';
 import { VersionPanel } from '../ui/VersionPanel.js';
+import { CommentPanel, type PendingSelection } from '../ui/CommentPanel.js';
+import { anchorForSelection, resolveAnchor } from '../comments/anchors.js';
+import { commentHighlights, highlightComment, showCommentRanges } from '../comments/highlights.js';
 import { replacementFor } from '../versions/diff.js';
 
 /**
@@ -70,6 +75,18 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
   const [peerCount, setPeerCount] = useState(0);
   const [sharing, setSharing] = useState(false);
   const [showingHistory, setShowingHistory] = useState(false);
+  const [showingComments, setShowingComments] = useState(false);
+  const [pendingComment, setPendingComment] = useState<PendingSelection | null>(null);
+  /**
+   * Where each comment currently sits, or null when its anchor no longer resolves.
+   *
+   * Recomputed from the replica rather than stored: the comment holds CRDT identities,
+   * and what they mean changes with every edit anyone makes.
+   */
+  const [placements, setPlacements] = useState<Map<string, { from: number; to: number } | null>>(
+    new Map(),
+  );
+  const docRef = useRef<SequenceDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
   /**
    * Bumped to tear the editor down and build it again as a fresh replica.
@@ -218,6 +235,7 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
               markdown(),
               EditorView.lineWrapping,
               peerCursors(),
+              commentHighlights(),
               collab({
                 doc,
                 onLocalUpdate: (update) => {
@@ -235,6 +253,7 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
           }),
         });
         viewRef.current = view;
+        docRef.current = doc;
 
         client.connect();
         heartbeat = setInterval(() => {
@@ -279,6 +298,55 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
     };
     // `reloadKey` is a dependency so that bumping it rebuilds the replica from scratch.
   }, [docId, me.displayName, me.id, reloadKey]);
+
+  /**
+   * Re-resolves every comment against the replica as it reads now.
+   *
+   * Called after a fetch and after any edit. The anchors are CRDT identities, so this is
+   * the only place that knows where a comment currently belongs — and the only place
+   * that can tell that it no longer belongs anywhere.
+   */
+  const placeAll = useCallback((comments: readonly Comment[]) => {
+    const doc = docRef.current;
+    const view = viewRef.current;
+    if (doc === null) return;
+
+    const next = new Map<string, { from: number; to: number } | null>();
+    for (const comment of comments) next.set(comment.id, resolveAnchor(doc, comment.anchor));
+    setPlacements(next);
+
+    if (view === null) return;
+    showCommentRanges(
+      view,
+      comments.flatMap((comment) => {
+        const range = next.get(comment.id);
+        return range === null || range === undefined
+          ? []
+          : [{ id: comment.id, from: range.from, to: range.to, resolved: comment.resolved }];
+      }),
+    );
+  }, []);
+
+  /**
+   * Opens the comments, and starts a draft when there is something selected.
+   *
+   * Reading the comments must not require selecting anything first — that was the shape
+   * this had at first, and it meant you could not see what anyone had said without
+   * highlighting a word at random.
+   */
+  function openComments(): void {
+    setShowingComments(true);
+
+    const view = viewRef.current;
+    const doc = docRef.current;
+    if (view === null || doc === null) return;
+
+    const { from, to } = view.state.selection.main;
+    const anchor = anchorForSelection(doc, from, to);
+    if (anchor === null) return;
+
+    setPendingComment({ anchor, quoted: view.state.doc.sliceString(from, to) });
+  }
 
   async function rename(next: string): Promise<void> {
     setTitle(next);
@@ -352,6 +420,9 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
             {STATUS_LABEL[status]}
           </span>
           <span data-testid="pending">{pending > 0 ? `${String(pending)} unsaved` : 'Saved'}</span>
+          <button type="button" onClick={openComments} data-testid="open-comments">
+            Comment
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -388,6 +459,37 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
           documentId={docId}
           onClose={() => {
             setSharing(false);
+          }}
+        />
+      )}
+
+      {showingComments && (
+        <CommentPanel
+          documentId={docId}
+          currentUserId={me.id}
+          isOwner={role === 'owner'}
+          pending={pendingComment}
+          placements={placements}
+          onClearPending={() => {
+            setPendingComment(null);
+          }}
+          onHover={(id) => {
+            const view = viewRef.current;
+            if (view !== null) highlightComment(view, id);
+          }}
+          onJump={(range) => {
+            const view = viewRef.current;
+            if (view === null) return;
+            view.dispatch({
+              selection: { anchor: range.from, head: range.to },
+              scrollIntoView: true,
+            });
+            view.focus();
+          }}
+          onChanged={placeAll}
+          onClose={() => {
+            setShowingComments(false);
+            setPendingComment(null);
           }}
         />
       )}

@@ -15,6 +15,13 @@
       "when": 1790026173146,
       "tag": "0001_superb_toro",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1790065308706,
+      "tag": "0002_clean_switch",
+      "breakpoints": true
     }
   ]
 }

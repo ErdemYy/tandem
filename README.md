@@ -19,6 +19,8 @@ with the network down, and every replica converges on the same text.
   rather than positions, so a remote edit above your caret does not move it.
 - **Version history** — named and automatic snapshots, restorable as an ordinary edit
   that other people simply see happen.
+- **Comments** — anchored to the characters rather than to offsets, so a note stays on
+  its words while the document is edited around it. Viewers can comment too.
 - **Accounts and sharing** — owner, editor and viewer roles, enforced on the socket and
   not only in the UI.
 - **Runs as a cluster** — three instances behind a load balancer, Prometheus metrics,
@@ -202,8 +204,10 @@ on the server. ESLint enforces both, and CI fails on a violation.
 | 6     | Performance (v1/v2), benchmarks, load testing        | ✅ done |
 | 7     | Hardening, documentation, demo                       | ✅ done |
 
-Next, in order: tombstone collection (deleted characters are kept for ever today),
-comments anchored to CRDT positions, and a comparison against Fugue on interleaving.
+Since: tombstone collection ([ADR-0011](docs/adr/0011-tombstone-collection.md)) and
+comments ([ADR-0012](docs/adr/0012-comments-anchored-to-crdt-identities.md)). Next, in
+order: a comparison against Fugue on interleaving, and recovering an orphaned replica
+with Web Locks.
 
 ## License
 

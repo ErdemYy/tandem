@@ -30,6 +30,26 @@ const requestTicket = z.object({ docId: uuid });
 const createVersion = z.object({ label: z.string().min(1).max(120).nullable().optional() });
 
 /**
+ * An anchor is a pair of CRDT identities, not offsets, so a comment keeps its words
+ * while people edit around it. `id` is null when the anchor is the start of the
+ * document, which is what `idAt(0)` returns.
+ */
+const opRef = z.object({
+  id: z.object({ client: z.string().min(1).max(64), seq: z.number().int().min(0) }).nullable(),
+  assoc: z.union([z.literal(-1), z.literal(1)]),
+});
+
+const createComment = z.object({
+  body: z.string().min(1).max(4000),
+  anchor: z.object({ start: opRef, end: opRef }),
+  // Kept so the comment stays readable once its anchor stops resolving. Bounded, because
+  // a client could otherwise quote the whole document into every comment.
+  quoted: z.string().max(2000),
+});
+
+const updateComment = z.object({ resolved: z.boolean() });
+
+/**
  * How long must pass before an automatic version is taken again.
  *
  * The plan asks for at most one every ten minutes during active editing. The check is
@@ -285,6 +305,88 @@ export function registerDocumentRoutes(
    * point: the socket itself cannot be protected that way, so the authorisation happens
    * here and the socket only presents the result.
    */
+  // ------------------------------------------------------------------- comments
+
+  app.get('/docs/:id/comments', async (request, reply) => {
+    const user = requireUser(request, reply);
+    if (user === null) return reply;
+    const id = uuid.safeParse((request.params as { id?: string }).id);
+    if (!id.success) return reply.code(404).send({ error: 'not found' });
+
+    const role = await repository.roleOf(id.data, user.id);
+    if (role === null) return reply.code(404).send({ error: 'not found' });
+    return reply.send(await repository.listComments(id.data));
+  });
+
+  app.post('/docs/:id/comments', async (request, reply) => {
+    const user = requireUser(request, reply);
+    if (user === null) return reply;
+    const id = uuid.safeParse((request.params as { id?: string }).id);
+    const body = createComment.safeParse(request.body);
+    if (!id.success) return reply.code(404).send({ error: 'not found' });
+    if (!body.success) return reply.code(400).send({ error: 'invalid comment' });
+
+    // Any member, viewers included: commenting is not editing, and read access to a
+    // draft is usually given so the reader can say something about it.
+    const role = await repository.roleOf(id.data, user.id);
+    if (role === null) return reply.code(404).send({ error: 'not found' });
+
+    const created = await repository.addComment({
+      documentId: id.data,
+      authorId: user.id,
+      body: body.data.body,
+      anchor: body.data.anchor,
+      quoted: body.data.quoted,
+    });
+    return reply.code(201).send(created);
+  });
+
+  app.patch('/docs/:id/comments/:commentId', async (request, reply) => {
+    const user = requireUser(request, reply);
+    if (user === null) return reply;
+    const params = request.params as { id?: string; commentId?: string };
+    const id = uuid.safeParse(params.id);
+    const commentId = uuid.safeParse(params.commentId);
+    const body = updateComment.safeParse(request.body);
+    if (!id.success || !commentId.success) return reply.code(404).send({ error: 'not found' });
+    if (!body.success) return reply.code(400).send({ error: 'invalid update' });
+
+    const role = await repository.roleOf(id.data, user.id);
+    if (role === null) return reply.code(404).send({ error: 'not found' });
+
+    const changed = await repository.setCommentResolved(
+      id.data,
+      commentId.data,
+      user.id,
+      body.data.resolved,
+    );
+    if (!changed) return reply.code(404).send({ error: 'not found' });
+    return reply.send({ ok: true });
+  });
+
+  app.delete('/docs/:id/comments/:commentId', async (request, reply) => {
+    const user = requireUser(request, reply);
+    if (user === null) return reply;
+    const params = request.params as { id?: string; commentId?: string };
+    const id = uuid.safeParse(params.id);
+    const commentId = uuid.safeParse(params.commentId);
+    if (!id.success || !commentId.success) return reply.code(404).send({ error: 'not found' });
+
+    const role = await repository.roleOf(id.data, user.id);
+    if (role === null) return reply.code(404).send({ error: 'not found' });
+
+    // Its author, or the owner. A comment is somebody's words, and removing them is a
+    // different permission from editing the text around them.
+    const removed = await repository.deleteComment(
+      id.data,
+      commentId.data,
+      user.id,
+      role === 'owner',
+    );
+    if (!removed) return reply.code(404).send({ error: 'not found' });
+    return reply.send({ ok: true });
+  });
+
   app.post('/ws-ticket', async (request, reply) => {
     const user = requireUser(request, reply);
     if (user === null) return reply;

@@ -15,7 +15,13 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
-import type { DeleteRange, InsertOp } from '@tandem/crdt';
+import type { DeleteRange, InsertOp, OpRef } from '@tandem/crdt';
+
+/** Where a comment is attached: the two ends of the range it was made on. */
+export interface CommentAnchor {
+  readonly start: OpRef;
+  readonly end: OpRef;
+}
 
 /**
  * The database schema, following PROJECT_PLAN.md section 9 with the amendments in
@@ -133,6 +139,40 @@ export const shareLinks = pgTable(
  * another user's replica — corrupting that replica's gapless `seq` sequence, and doing
  * it under someone else's name.
  */
+/**
+ * A comment on a range of the document.
+ *
+ * The anchor is a pair of `OpRef`s — CRDT identities, not offsets — so the comment stays
+ * on its words while other people edit around it. Resolving one back to a position is
+ * the same operation that places a collaborator's cursor.
+ *
+ * `quoted` is the text as it read when the comment was written, and it is not
+ * redundant. An anchor stops resolving once its characters are deleted and then
+ * collected (ADR-0011), and a comment whose subject has been deleted is semantically
+ * orphaned anyway — collection only makes that permanent. The quote is what lets it stay
+ * readable instead of becoming a comment about nothing.
+ */
+export const comments = pgTable(
+  'comments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => users.id),
+    body: text('body').notNull(),
+    /** `{ start: OpRef, end: OpRef }`. Stored whole because nothing queries inside it. */
+    anchor: jsonb('anchor').notNull().$type<CommentAnchor>(),
+    quoted: text('quoted').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedBy: uuid('resolved_by').references(() => users.id),
+  },
+  (table) => [index('comments_document').on(table.documentId, table.createdAt)],
+);
+
 export const docReplicas = pgTable(
   'doc_replicas',
   {
