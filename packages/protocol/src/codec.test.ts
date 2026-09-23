@@ -7,13 +7,24 @@ import {
 } from '@tandem/crdt';
 import { describe, expect, it } from 'vitest';
 
-import { encodeClientMessage, parseClientMessage, parseServerMessage } from './codec.js';
+import {
+  encodeClientMessage,
+  encodeClientMessageV2,
+  encodeServerMessageV2,
+  parseClientMessage,
+  parseClientMessageV2,
+  parseServerMessage,
+  parseServerMessageV2,
+} from './codec.js';
 import { ERROR_CODES, LIMITS } from './limits.js';
 import {
   PROTOCOL_VERSION,
+  PROTOCOL_VERSION_V2,
   type ClientMessage,
+  type ClientMessageV2,
   type ClientUpdateMessage,
   type JoinMessage,
+  type ServerMessageV2,
 } from './messages.js';
 
 const join: JoinMessage = {
@@ -173,6 +184,143 @@ describe('protocol — rejection', () => {
     if (parsed.ok) return;
     expect(parsed.message).toContain('clientId');
     expect(parsed.message.length).toBeLessThan(200);
+  });
+});
+
+describe('protocol v2 — round trip and rejection', () => {
+  const workspaceJoin: ClientMessageV2 = {
+    t: 'workspace.join',
+    v: PROTOCOL_VERSION_V2,
+    workspaceId: 'ws-1',
+    clientId: 'alice',
+    sv: {},
+    openFileIds: ['file-a'],
+    ticket: 'a-ticket-long-enough-to-pass',
+  };
+
+  it('round-trips every v2 client message shape', () => {
+    const messages: ClientMessageV2[] = [
+      workspaceJoin,
+      { t: 'file.open', fileId: 'file-a' },
+      { t: 'file.close', fileId: 'file-a' },
+      { t: 'file.update', fileId: 'file-a', mid: 3, update: { inserts: [], deletes: [] } },
+      {
+        t: 'tree.update',
+        mid: 4,
+        ops: [
+          {
+            t: 'file.create',
+            id: 'file-a',
+            path: '/x.ts',
+            language: 'typescript',
+            lamport: 1,
+            client: 'alice',
+          },
+        ],
+      },
+      {
+        t: 'awareness',
+        state: {
+          user: { name: 'Alice', color: '#ff8800' },
+          fileId: 'file-a',
+          cursor: null,
+        },
+      },
+      { t: 'awareness', state: null },
+      { t: 'ping' },
+    ];
+    for (const message of messages) {
+      const parsed = parseClientMessageV2(encodeClientMessageV2(message));
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) expect(parsed.value).toEqual(message);
+    }
+  });
+
+  it('round-trips every v2 server message shape', () => {
+    const messages: ServerMessageV2[] = [
+      {
+        t: 'workspace.sync',
+        v: PROTOCOL_VERSION_V2,
+        workspaceId: 'ws-1',
+        role: 'editor',
+        files: [{ id: 'file-a', path: '/x.ts', language: null, lastSeq: 3 }],
+        tree: [
+          {
+            id: 'file-a',
+            path: '/x.ts',
+            language: null,
+            pathLamport: 1,
+            pathClient: 'alice',
+            languageLamport: 1,
+            languageClient: 'alice',
+            deleted: false,
+          },
+        ],
+        peers: {},
+      },
+      { t: 'file.snapshot', fileId: 'file-a', snapshot: 'AAAA' },
+      { t: 'file.update', fileId: 'file-a', from: 'alice', update: { inserts: [], deletes: [] } },
+      {
+        t: 'tree.update',
+        from: 'alice',
+        ops: [{ t: 'file.delete', id: 'file-a', lamport: 2, client: 'alice' }],
+      },
+      { t: 'file.ack', fileId: 'file-a', mid: 3 },
+      { t: 'tree.ack', mid: 4 },
+      {
+        t: 'awareness',
+        from: 'alice',
+        state: { user: { name: 'A', color: '#ff0000' }, fileId: null, cursor: null },
+      },
+      { t: 'awareness.gone', from: 'alice' },
+      { t: 'error', code: ERROR_CODES.workspaceNotFound, message: 'missing' },
+      { t: 'pong' },
+    ];
+    for (const message of messages) {
+      const parsed = parseServerMessageV2(encodeServerMessageV2(message));
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) expect(parsed.value).toEqual(message);
+    }
+  });
+
+  it('refuses a workspace.join with the wrong protocol version', () => {
+    expect(parseClientMessageV2(encodeClientMessageV2({ ...workspaceJoin, v: 1 as 2 })).ok).toBe(
+      false,
+    );
+  });
+
+  it('refuses a tree.update with more than the per-message limit', () => {
+    const ops = Array.from({ length: LIMITS.maxTreeOpsPerMessage + 1 }, (_, i) => ({
+      t: 'file.create' as const,
+      id: `f-${String(i)}`,
+      path: `/f-${String(i)}.ts`,
+      language: null,
+      lamport: i + 1,
+      client: 'alice',
+    }));
+    const bad = parseClientMessageV2(JSON.stringify({ t: 'tree.update', mid: 1, ops }));
+    expect(bad.ok).toBe(false);
+  });
+
+  it('refuses too many openFileIds on a workspace.join', () => {
+    const openFileIds = Array.from(
+      { length: LIMITS.maxOpenFilesPerJoin + 1 },
+      (_, i) => `f-${String(i)}`,
+    );
+    const bad = parseClientMessageV2(encodeClientMessageV2({ ...workspaceJoin, openFileIds }));
+    expect(bad.ok).toBe(false);
+  });
+
+  it('does not accept a v1 join as a v2 message', () => {
+    const v1: JoinMessage = {
+      t: 'join',
+      v: PROTOCOL_VERSION,
+      docId: 'doc-1',
+      clientId: 'alice',
+      sv: {},
+      ticket: 'a-ticket-long-enough-to-pass',
+    };
+    expect(parseClientMessageV2(JSON.stringify(v1)).ok).toBe(false);
   });
 });
 

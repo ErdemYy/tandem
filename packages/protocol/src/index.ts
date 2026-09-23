@@ -88,8 +88,12 @@ export {
 
 export {
   encodeClientMessage,
+  encodeClientMessageV2,
   encodeServerMessage,
+  encodeServerMessageV2,
   parseClientMessage,
+  parseClientMessageV2,
   parseServerMessage,
+  parseServerMessageV2,
   type ParseResult,
 } from './codec.js';

@@ -290,12 +290,60 @@ export class WorkspaceRepository {
   // ------------------------------------------------------------ replicas
 
   /**
+   * Claims a replica id for a user, or confirms they already own it.
+   *
+   * The workspace analogue of `DocumentRepository.claimReplica`: the first
+   * connection to use a `clientId` on a workspace binds it, and anyone else
+   * presenting it is refused. Without this a client could forge tree ops or
+   * content ops under someone else's replica identity and corrupt that
+   * replica's `seq` sequence. Progress reports (`recordReplicaProgress`) may
+   * later update the VV, but the `userId` on the row is fixed at claim time
+   * and never overwritten.
+   */
+  async claimReplica(workspaceId: string, clientId: string, userId: string): Promise<boolean> {
+    const [existing] = await this.#db
+      .select({ userId: workspaceReplicas.userId })
+      .from(workspaceReplicas)
+      .where(
+        and(
+          eq(workspaceReplicas.workspaceId, workspaceId),
+          eq(workspaceReplicas.clientId, clientId),
+        ),
+      )
+      .limit(1);
+
+    if (existing !== undefined) return existing.userId === userId;
+
+    // A race between two connections claiming the same new id resolves here:
+    // the loser's insert does nothing, and the follow-up read decides
+    // whether they own it.
+    await this.#db
+      .insert(workspaceReplicas)
+      .values({ workspaceId, clientId, userId })
+      .onConflictDoNothing();
+
+    const [confirmed] = await this.#db
+      .select({ userId: workspaceReplicas.userId })
+      .from(workspaceReplicas)
+      .where(
+        and(
+          eq(workspaceReplicas.workspaceId, workspaceId),
+          eq(workspaceReplicas.clientId, clientId),
+        ),
+      )
+      .limit(1);
+
+    return confirmed?.userId === userId;
+  }
+
+  /**
    * Records this replica's latest reported version vector.
    *
    * Same shape as `DocumentRepository.recordReplicaProgress`: the truthful lower
    * bound the client reported on ping or join, needed for the stability frontier
    * that tombstone collection reads (ADR-0011). Extended to workspace scope but
-   * unchanged in mechanics.
+   * unchanged in mechanics. Note it does NOT overwrite `userId` — the claim
+   * path above is the only writer for that column.
    */
   async recordReplicaProgress(
     workspaceId: string,

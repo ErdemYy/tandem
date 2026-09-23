@@ -271,3 +271,31 @@ describe('WorkspaceRepository — replica progress', () => {
     expect(row?.versionVector).toEqual({ A: 10, B: 3 });
   });
 });
+
+describe('WorkspaceRepository — claimReplica', () => {
+  it('binds a fresh clientId to the caller and confirms it on retry', async () => {
+    const workspace = await repo.create(alice, 'claim');
+    expect(await repo.claimReplica(workspace.id, 'client-alpha', alice)).toBe(true);
+    // Same user, same client: still owns it.
+    expect(await repo.claimReplica(workspace.id, 'client-alpha', alice)).toBe(true);
+  });
+
+  it('refuses a claim on a clientId already bound to somebody else', async () => {
+    // Without this, one user could forge ops under another user's replica id and
+    // corrupt that replica's `seq` sequence — the analogue of ADR-0002's rule for
+    // docs, extended to the workspace scope (ADR-0015).
+    const workspace = await repo.create(alice, 'forgery');
+    await repo.claimReplica(workspace.id, 'shared-client', alice);
+    expect(await repo.claimReplica(workspace.id, 'shared-client', bob)).toBe(false);
+  });
+
+  it('resolves a race between two claimers by first-writer-wins', async () => {
+    const workspace = await repo.create(alice, 'race');
+    const [aliceOwns, bobOwns] = await Promise.all([
+      repo.claimReplica(workspace.id, 'racer', alice),
+      repo.claimReplica(workspace.id, 'racer', bob),
+    ]);
+    // Exactly one wins.
+    expect([aliceOwns, bobOwns].filter(Boolean)).toHaveLength(1);
+  });
+});
