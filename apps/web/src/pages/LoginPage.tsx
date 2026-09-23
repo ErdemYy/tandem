@@ -43,9 +43,6 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (me: Me) => void }): Rea
   return (
     <main className="landing">
       <section className="landing-hero" aria-labelledby="landing-title">
-        <Suspense fallback={<div className="landing-scene landing-scene-fallback" aria-hidden />}>
-          <Scene />
-        </Suspense>
         <div className="landing-copy">
           <div className="brand">
             <span className="brand-mark" aria-hidden="true" />
@@ -84,6 +81,9 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (me: Me) => void }): Rea
             </li>
           </ul>
         </div>
+        <Suspense fallback={<div className="landing-scene landing-scene-fallback" aria-hidden />}>
+          <Scene />
+        </Suspense>
       </section>
 
       <section className="landing-form" aria-label="Sign in">

@@ -1,25 +1,47 @@
-:root {
+/* Theme tokens.
+ *
+ * `data-theme` is set on <html> by a tiny inline script in index.html, so the very
+ * first paint has the right palette. The React `ThemeProvider` takes it from there
+ * and updates the attribute when the user changes their choice, or when the system
+ * preference changes and the user is on "auto".
+ */
+:root,
+:root[data-theme='light'] {
   --bg: #ffffff;
-  --fg: #1c1e21;
+  --bg-elevated: #f7f7fa;
+  --fg: #14151d;
+  --fg-strong: #06070c;
   --muted: #6b7280;
+  --subtle: #a3a6b0;
   --border: #e5e7eb;
-  --accent: #2563eb;
+  --border-strong: #cfd2da;
+  --accent: #5e6ad2;
+  --accent-strong: #4c58c9;
+  --accent-soft: rgba(94, 106, 210, 0.12);
+  --accent-cyan: #06a5c9;
   --ok: #15803d;
   --warn: #b45309;
   --off: #b91c1c;
+  --shadow-card: 0 1px 2px rgba(20, 21, 29, 0.04), 0 4px 12px rgba(20, 21, 29, 0.04);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14161a;
-    --fg: #e6e8eb;
-    --muted: #9aa3af;
-    --border: #2a2e35;
-    --accent: #60a5fa;
-    --ok: #4ade80;
-    --warn: #fbbf24;
-    --off: #f87171;
-  }
+:root[data-theme='dark'] {
+  --bg: #0a0a0f;
+  --bg-elevated: #14141a;
+  --fg: #ececf1;
+  --fg-strong: #ffffff;
+  --muted: #9394a1;
+  --subtle: #6b6c78;
+  --border: #262631;
+  --border-strong: #35354a;
+  --accent: #7c85ff;
+  --accent-strong: #9aa0ff;
+  --accent-soft: rgba(124, 133, 255, 0.14);
+  --accent-cyan: #6ee7ff;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --off: #ff8a8a;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -12px rgba(0, 0, 0, 0.6);
 }
 
 * {
@@ -421,9 +443,9 @@ button.link {
 }
 
 /* --------------------------------------------------------------- Landing
- * The unauthenticated screen: hero + form. Scoped under `.landing` so nothing here
- * touches the editor's palette. The tokens below are the Notion/Linear-family dark
- * theme, applied only within the landing.
+ * The unauthenticated screen: hero + form. Local `--l-*` tokens so a theme change
+ * only has to redefine this handful — everything below reads `--l-*` and never the
+ * raw colour values.
  */
 
 .landing {
@@ -441,13 +463,39 @@ button.link {
   --l-danger: #ff8a8a;
   --l-radius: 12px;
   --l-radius-lg: 16px;
+}
 
+:root[data-theme='light'] .landing {
+  --l-bg: #fafafd;
+  --l-bg-elevated: #ffffff;
+  --l-bg-card: #ffffff;
+  --l-fg: #14151d;
+  --l-fg-muted: #4b4d5a;
+  --l-fg-subtle: #82848f;
+  --l-border: #e5e7ef;
+  --l-border-strong: #cfd2dd;
+  --l-accent: #5e6ad2;
+  --l-accent-strong: #4c58c9;
+  --l-accent-cyan: #0891b2;
+  --l-danger: #b91c1c;
+}
+
+.landing {
   min-height: 100vh;
   min-height: 100dvh;
   color: var(--l-fg);
   background:
-    radial-gradient(1200px 600px at 15% -10%, rgba(124, 133, 255, 0.12), transparent 60%),
-    radial-gradient(900px 500px at 90% 10%, rgba(110, 231, 255, 0.08), transparent 60%), var(--l-bg);
+    radial-gradient(
+      1200px 600px at 15% -10%,
+      color-mix(in srgb, var(--l-accent) 18%, transparent),
+      transparent 60%
+    ),
+    radial-gradient(
+      900px 500px at 90% 10%,
+      color-mix(in srgb, var(--l-accent-cyan) 12%, transparent),
+      transparent 60%
+    ),
+    var(--l-bg);
   display: grid;
   grid-template-columns: 1fr 460px;
   gap: 0;
@@ -463,10 +511,19 @@ button.link {
   position: relative;
   overflow: hidden;
   min-height: 320px;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(300px, 460px) 1fr;
   align-items: center;
+  gap: 2rem;
   padding: clamp(2rem, 5vw, 4.5rem);
   border-right: 1px solid var(--l-border);
+}
+
+@media (max-width: 960px) {
+  .landing-hero {
+    grid-template-columns: 1fr;
+    min-height: unset;
+  }
 }
 
 @media (max-width: 960px) {
@@ -477,13 +534,19 @@ button.link {
 }
 
 .landing-scene {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  align-self: stretch;
+  min-height: 380px;
   z-index: 0;
-  opacity: 0.75;
   pointer-events: none;
-  mask-image: radial-gradient(85% 90% at 75% 50%, #000 40%, transparent 95%);
-  -webkit-mask-image: radial-gradient(85% 90% at 75% 50%, #000 40%, transparent 95%);
+}
+
+@media (max-width: 960px) {
+  .landing-scene {
+    order: -1;
+    min-height: 240px;
+    opacity: 0.9;
+  }
 }
 
 /* A scrim behind the copy so text stays legible over the network — visible on
@@ -496,8 +559,8 @@ button.link {
   border-radius: 24px;
   background: radial-gradient(
     120% 100% at 0% 50%,
-    rgba(10, 10, 15, 0.85) 0%,
-    rgba(10, 10, 15, 0.5) 45%,
+    color-mix(in srgb, var(--l-bg) 88%, transparent) 0%,
+    color-mix(in srgb, var(--l-bg) 55%, transparent) 45%,
     transparent 75%
   );
 }
@@ -506,8 +569,8 @@ button.link {
   .landing-copy::before {
     background: radial-gradient(
       120% 100% at 50% 50%,
-      rgba(10, 10, 15, 0.75) 0%,
-      rgba(10, 10, 15, 0.5) 50%,
+      color-mix(in srgb, var(--l-bg) 82%, transparent) 0%,
+      color-mix(in srgb, var(--l-bg) 55%, transparent) 50%,
       transparent 100%
     );
   }
@@ -522,7 +585,7 @@ button.link {
 .landing-copy {
   position: relative;
   z-index: 1;
-  max-width: 560px;
+  max-width: 460px;
 }
 
 .brand {
@@ -560,7 +623,11 @@ button.link {
   line-height: 1.05;
   letter-spacing: -0.02em;
   margin: 0 0 1.25rem;
-  background: linear-gradient(180deg, #ffffff 0%, #b8b9d0 100%);
+  background: linear-gradient(
+    180deg,
+    var(--l-fg) 0%,
+    color-mix(in srgb, var(--l-fg) 70%, transparent) 100%
+  );
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -752,4 +819,349 @@ button.link {
   .auth-card .switch {
     transition: none;
   }
+}
+
+/* --------------------------------------------------------------- Theme toggle
+ * A small three-way segmented control (light / auto / dark). Sits in the app header
+ * without shouting; ~120px wide.
+ */
+
+.theme-toggle {
+  display: inline-flex;
+  padding: 3px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  gap: 2px;
+}
+
+.theme-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border-radius: 7px;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.theme-toggle button:hover {
+  color: var(--fg);
+}
+
+.theme-toggle button.active {
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme='dark'] .theme-toggle button.active {
+  background: var(--bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.theme-toggle button svg {
+  display: block;
+}
+
+/* --------------------------------------------------------------- Dashboard
+ * The document list, rethought as a proper app screen: brand + user + theme in the
+ * header, a search bar, a grid of cards. Uses the global tokens so it flips with the
+ * theme toggle.
+ */
+
+.dashboard {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.dashboard-shell {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 clamp(1rem, 3vw, 2rem);
+}
+
+.dashboard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.25rem 0;
+  border-bottom: 1px solid var(--border);
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.dashboard-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--fg-strong);
+  letter-spacing: 0.01em;
+}
+
+.dashboard-brand .brand-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-cyan));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.dashboard-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.75rem 0.35rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.user-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: linear-gradient(135deg, var(--accent), var(--accent-cyan));
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.icon-btn:hover {
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+.dashboard-hero {
+  padding: 2.5rem 0 1.5rem;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.dashboard-hero h1 {
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  margin: 0 0 0.35rem;
+  color: var(--fg-strong);
+}
+
+.dashboard-hero p {
+  color: var(--muted);
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.dashboard-hero .primary-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.65rem 1.1rem;
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(180deg, var(--accent-strong) 0%, var(--accent) 100%);
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.14) inset,
+    0 6px 18px -8px color-mix(in srgb, var(--accent) 70%, transparent);
+  transition:
+    transform 80ms ease,
+    filter 120ms ease;
+}
+
+.dashboard-hero .primary-cta:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.dashboard-hero .primary-cta:active {
+  transform: translateY(1px);
+}
+
+.dashboard-search {
+  position: relative;
+  margin: 0 0 1.75rem;
+}
+
+.dashboard-search input {
+  width: 100%;
+  padding: 0.65rem 1rem 0.65rem 2.5rem;
+  font: inherit;
+  font-size: 0.9375rem;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.dashboard-search input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.dashboard-search svg {
+  position: absolute;
+  left: 0.85rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.dashboard-grid {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 3rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.doc-card {
+  display: block;
+  padding: 1.15rem 1.1rem 1rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    transform 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    background 120ms ease;
+  box-shadow: var(--shadow-card);
+}
+
+.doc-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow:
+    var(--shadow-card),
+    0 0 0 3px var(--accent-soft);
+}
+
+.doc-card .doc-title {
+  display: block;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  color: var(--fg-strong);
+  margin-bottom: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-card .doc-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: capitalize;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid transparent;
+}
+
+.role-badge.role-viewer {
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  color: var(--muted);
+}
+
+.dashboard-empty {
+  padding: 4rem 1rem;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  margin: 1rem 0 3rem;
+  background: var(--bg-elevated);
+}
+
+.dashboard-empty strong {
+  display: block;
+  color: var(--fg);
+  font-weight: 600;
+  margin-bottom: 0.4rem;
+  font-size: 1rem;
+}
+
+/* --------------------------------------------------------------- Editor header refresh
+ * A minor pass so the editor header uses the same tokens and does not clash with the
+ * new dashboard/landing. Only the surface — the CodeMirror content is untouched.
+ */
+
+.editor-page header {
+  background: var(--bg);
+  border-bottom-color: var(--border);
+}
+
+.editor-page .meta {
+  align-items: center;
 }

@@ -21,6 +21,7 @@ import { restoreReplica } from '../offline/restore.js';
 import { navigate } from '../routing.js';
 import { SyncClient, type ConnectionStatus } from '../sync/client.js';
 import { ShareDialog } from '../ui/ShareDialog.js';
+import { ThemeToggle } from '../theme/theme.js';
 import { VersionPanel } from '../ui/VersionPanel.js';
 import { CommentPanel, type PendingSelection } from '../ui/CommentPanel.js';
 import { anchorForSelection, resolveAnchor } from '../comments/anchors.js';
@@ -442,6 +443,7 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
               Share
             </button>
           )}
+          <ThemeToggle />
         </div>
       </header>
 

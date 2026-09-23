@@ -15,6 +15,26 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
+    <script>
+      // Set data-theme before React mounts, so the first paint uses the right palette.
+      // The provider inside React reads and takes over from here.
+      (function () {
+        try {
+          var stored = localStorage.getItem('tandem.theme');
+          var choice =
+            stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
+          var effective =
+            choice === 'system'
+              ? window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : choice;
+          document.documentElement.setAttribute('data-theme', effective);
+        } catch (_) {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

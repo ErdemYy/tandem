@@ -5,6 +5,7 @@ import { DocumentListPage } from './pages/DocumentListPage.js';
 import { EditorPage } from './pages/EditorPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { navigate, parseRoute, type Route } from './routing.js';
+import { ThemeProvider } from './theme/theme.js';
 
 /**
  * Session and routing.
@@ -13,6 +14,14 @@ import { navigate, parseRoute, type Route } from './routing.js';
  * httpOnly, so the page cannot inspect it and has no business guessing.
  */
 export function App(): React.ReactElement {
+  return (
+    <ThemeProvider>
+      <AppInner />
+    </ThemeProvider>
+  );
+}
+
+function AppInner(): React.ReactElement {
   const [me, setMe] = useState<Me | null>(null);
   const [checked, setChecked] = useState(false);
   const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname));
