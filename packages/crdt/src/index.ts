@@ -49,3 +49,21 @@ export type {
   Update,
   VersionVector,
 } from './types.js';
+
+/**
+ * The file-tree CRDT (ADR-0016).
+ *
+ * `FileTreeReference` is the obviously-correct implementation — LWW-registers for
+ * path and language, monotonic delete tombstone, pending queue for out-of-order
+ * delivery. It is what workspaces (ADR-0015) run on. If a faster shape becomes
+ * worth having later, it will be tested differentially against this one, the same
+ * way `DocV1` and `DocV2` are tested against `Doc`.
+ */
+export { FileTreeReference } from './file-tree/reference.js';
+export type {
+  FileId,
+  FileRecord,
+  FileSummary,
+  FileTreeOp,
+  LWWRegister,
+} from './file-tree/types.js';

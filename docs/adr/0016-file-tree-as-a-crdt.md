@@ -98,10 +98,15 @@ means "same lamport and same client" is not treated as new — it is a redeliver
 
 **Set language.** Same rule as rename, on the `language` register.
 
-**Delete.** Sets `deleted = true` unconditionally. A `file.rename` or
-`file.setLanguage` on a deleted file is dropped: a tombstone is final. This is the
-same "delete is monotonic" story the sequence CRDT already uses, and it means a
-rename racing a delete does not resurrect the file.
+**Delete.** Sets `deleted = true` unconditionally, and the tombstone stamp
+(`deletedAt`) follows the same LWW rule — two concurrent deletes converge on the
+one with the greater `(lamport, client)`. `deleted` itself is monotonic: once
+true, no `file.rename` or `file.setLanguage` clears it. Those two do still hit
+their own registers under the ordinary LWW rule, though, so replicas that see the
+same set of ops in different orders end on the same `path` and `language`
+registers — dropping the register updates on a tombstone would make the final
+state depend on delivery order, which is exactly what convergence forbids. The
+file is invisible either way; the register is bookkeeping.
 
 ### Concurrent same-path creation
 
