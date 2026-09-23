@@ -23,6 +23,7 @@ import { SyncClient, type ConnectionStatus } from '../sync/client.js';
 import { ShareDialog } from '../ui/ShareDialog.js';
 import { ThemeToggle } from '../theme/theme.js';
 import { VersionPanel } from '../ui/VersionPanel.js';
+import { ShortcutsDialog } from '../ui/ShortcutsDialog.js';
 import { CommentPanel, type PendingSelection } from '../ui/CommentPanel.js';
 import { anchorForSelection, resolveAnchor } from '../comments/anchors.js';
 import { commentHighlights, highlightComment, showCommentRanges } from '../comments/highlights.js';
@@ -53,6 +54,7 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
   const [sharing, setSharing] = useState(false);
   const [showingHistory, setShowingHistory] = useState(false);
   const [showingComments, setShowingComments] = useState(false);
+  const [showingShortcuts, setShowingShortcuts] = useState(false);
   const [pendingComment, setPendingComment] = useState<PendingSelection | null>(null);
   /**
    * Where each comment currently sits, or null when its anchor no longer resolves.
@@ -91,6 +93,25 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
       cancelled = true;
     };
   }, [docId]);
+
+  // A single global "?" opens the shortcuts dialog. Ignored when the user is typing
+  // into an input, so a real question mark still reaches the field.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== '?') return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) return;
+      }
+      event.preventDefault();
+      setShowingShortcuts(true);
+    };
+    addEventListener('keydown', onKey);
+    return () => {
+      removeEventListener('keydown', onKey);
+    };
+  }, []);
 
   useEffect(() => {
     const container = host.current;
@@ -530,6 +551,28 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
               Share
             </button>
           )}
+          <button
+            type="button"
+            className="icon-btn ghost shortcut-btn"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            onClick={() => {
+              setShowingShortcuts(true);
+            }}
+            data-testid="open-shortcuts"
+          >
+            <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+              <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path
+                d="M8 8a2 2 0 1 1 3 1.7c-.5.3-1 .7-1 1.3v0.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <circle cx="10" cy="14" r="0.7" fill="currentColor" />
+            </svg>
+          </button>
           <span className="topbar-divider" aria-hidden />
           <ThemeToggle />
         </div>
@@ -590,6 +633,14 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
           onRestore={restore}
           onClose={() => {
             setShowingHistory(false);
+          }}
+        />
+      )}
+
+      {showingShortcuts && (
+        <ShortcutsDialog
+          onClose={() => {
+            setShowingShortcuts(false);
           }}
         />
       )}
