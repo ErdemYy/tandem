@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 
 import type { FileTreeOp } from '@tandem/crdt';
 
@@ -8,12 +8,16 @@ import type { Database } from '../db/client.js';
 import {
   fileTreeOps,
   users,
+  workspaceComments,
   workspaceFiles,
   workspaceMembers,
   workspaceReplicas,
   workspaceShareLinks,
+  workspaceVersions,
   workspaces,
+  type CommentAnchor,
   type Role,
+  type WorkspaceVersionSnapshot,
 } from '../db/schema.js';
 
 /**
@@ -44,6 +48,37 @@ export interface WorkspaceRecord {
   readonly title: string;
   readonly ownerId: string;
   readonly updatedAt: Date;
+}
+
+/** A comment as the API hands it out: no internal ids beyond the author's. */
+export interface WorkspaceComment {
+  readonly id: string;
+  readonly fileId: string;
+  readonly body: string;
+  readonly anchor: CommentAnchor;
+  readonly quoted: string;
+  readonly createdAt: string;
+  readonly resolved: boolean;
+  readonly authorId: string;
+  readonly authorName: string;
+}
+
+/** A version listing row: no text, only the metadata the history panel needs. */
+export interface WorkspaceVersionSummary {
+  readonly id: string;
+  readonly label: string | null;
+  readonly createdAt: Date;
+  readonly createdBy: string | null;
+  /** Total characters across every file in the snapshot. Handy for the panel. */
+  readonly size: number;
+}
+
+/** The full version, with the snapshot inlined. */
+export interface WorkspaceVersion {
+  readonly id: string;
+  readonly label: string | null;
+  readonly createdAt: Date;
+  readonly snapshot: WorkspaceVersionSnapshot;
 }
 
 export interface WorkspaceFileSummary {
@@ -454,6 +489,214 @@ export class WorkspaceRepository {
         target: [workspaceReplicas.workspaceId, workspaceReplicas.clientId],
         set: { versionVector, lastSeenAt: new Date() },
       });
+  }
+
+  // ------------------------------------------------------------ comments
+
+  /**
+   * Adds a comment on a range of a file.
+   *
+   * Any member may comment — the same rule as v1: commenting is not editing, and
+   * the point of giving somebody read access is usually so they can say something
+   * about it. The socket already refuses their edits (ADR-0002's role rule).
+   */
+  async addComment(input: {
+    workspaceId: string;
+    fileId: string;
+    authorId: string;
+    body: string;
+    anchor: CommentAnchor;
+    quoted: string;
+  }): Promise<WorkspaceComment> {
+    const [created] = await this.#db.insert(workspaceComments).values(input).returning();
+    if (created === undefined) throw new Error('comment insert returned nothing');
+    const [author] = await this.#db
+      .select({ displayName: users.displayName })
+      .from(users)
+      .where(eq(users.id, created.authorId))
+      .limit(1);
+    return {
+      id: created.id,
+      fileId: created.fileId,
+      body: created.body,
+      anchor: created.anchor,
+      quoted: created.quoted,
+      createdAt: created.createdAt.toISOString(),
+      resolved: created.resolvedAt !== null,
+      authorId: created.authorId,
+      authorName: author?.displayName ?? 'unknown',
+    };
+  }
+
+  /** Every comment on a file, oldest first, with each author's display name. */
+  async listCommentsForFile(fileId: string): Promise<WorkspaceComment[]> {
+    const rows = await this.#db
+      .select({
+        id: workspaceComments.id,
+        fileId: workspaceComments.fileId,
+        body: workspaceComments.body,
+        anchor: workspaceComments.anchor,
+        quoted: workspaceComments.quoted,
+        createdAt: workspaceComments.createdAt,
+        resolvedAt: workspaceComments.resolvedAt,
+        authorId: workspaceComments.authorId,
+        authorName: users.displayName,
+      })
+      .from(workspaceComments)
+      .innerJoin(users, eq(users.id, workspaceComments.authorId))
+      .where(eq(workspaceComments.fileId, fileId))
+      .orderBy(asc(workspaceComments.createdAt));
+
+    return rows.map((row) => ({
+      id: row.id,
+      fileId: row.fileId,
+      body: row.body,
+      anchor: row.anchor,
+      quoted: row.quoted,
+      createdAt: row.createdAt.toISOString(),
+      resolved: row.resolvedAt !== null,
+      authorId: row.authorId,
+      authorName: row.authorName,
+    }));
+  }
+
+  /** Marks a comment resolved or unresolved. Any member may; it is not a deletion. */
+  async setCommentResolved(
+    workspaceId: string,
+    fileId: string,
+    commentId: string,
+    userId: string,
+    resolved: boolean,
+  ): Promise<boolean> {
+    const updated = await this.#db
+      .update(workspaceComments)
+      .set(
+        resolved
+          ? { resolvedAt: new Date(), resolvedBy: userId }
+          : { resolvedAt: null, resolvedBy: null },
+      )
+      .where(
+        and(
+          eq(workspaceComments.workspaceId, workspaceId),
+          eq(workspaceComments.fileId, fileId),
+          eq(workspaceComments.id, commentId),
+        ),
+      )
+      .returning({ id: workspaceComments.id });
+    return updated.length > 0;
+  }
+
+  /**
+   * Deletes a comment.
+   *
+   * Only its author or the workspace's owner. A comment is somebody's words, and
+   * letting any editor remove them is a different product decision from letting
+   * them edit the text — same rule as v1.
+   */
+  async deleteComment(
+    workspaceId: string,
+    fileId: string,
+    commentId: string,
+    userId: string,
+    isOwner: boolean,
+  ): Promise<boolean> {
+    const where = isOwner
+      ? and(
+          eq(workspaceComments.workspaceId, workspaceId),
+          eq(workspaceComments.fileId, fileId),
+          eq(workspaceComments.id, commentId),
+        )
+      : and(
+          eq(workspaceComments.workspaceId, workspaceId),
+          eq(workspaceComments.fileId, fileId),
+          eq(workspaceComments.id, commentId),
+          eq(workspaceComments.authorId, userId),
+        );
+    const deleted = await this.#db
+      .delete(workspaceComments)
+      .where(where)
+      .returning({ id: workspaceComments.id });
+    return deleted.length > 0;
+  }
+
+  // ------------------------------------------------------------ versions
+
+  /**
+   * Records a workspace version.
+   *
+   * The snapshot is the text of every non-tombstoned file plus the version vector
+   * that produced each one — same rationale as `docVersions.text`, extended over
+   * the tree. Restoring reads it whole and nothing queries inside it, so it is
+   * stored as a single `jsonb` payload.
+   */
+  async createVersion(
+    workspaceId: string,
+    snapshot: WorkspaceVersionSnapshot,
+    createdBy: string | null,
+    label: string | null,
+  ): Promise<{ id: string; createdAt: Date }> {
+    const [created] = await this.#db
+      .insert(workspaceVersions)
+      .values({ workspaceId, snapshot, createdBy, label })
+      .returning({ id: workspaceVersions.id, createdAt: workspaceVersions.createdAt });
+    if (created === undefined) throw new Error('could not create version');
+    return created;
+  }
+
+  /** Version list for the history panel — no snapshot text, only metadata + size. */
+  async listVersions(workspaceId: string, limit = 50): Promise<WorkspaceVersionSummary[]> {
+    // Size is the total character count across all files in the snapshot, computed
+    // in SQL so the response stays small when the history is long.
+    const rows = await this.#db
+      .select({
+        id: workspaceVersions.id,
+        label: workspaceVersions.label,
+        createdAt: workspaceVersions.createdAt,
+        createdBy: users.displayName,
+        size: sql<number>`coalesce((
+          select sum(length(f->>'text'))::int
+          from jsonb_array_elements(${workspaceVersions.snapshot}->'files') as f
+        ), 0)`,
+      })
+      .from(workspaceVersions)
+      .leftJoin(users, eq(users.id, workspaceVersions.createdBy))
+      .where(eq(workspaceVersions.workspaceId, workspaceId))
+      .orderBy(desc(workspaceVersions.createdAt))
+      .limit(limit);
+    return rows;
+  }
+
+  async getVersion(workspaceId: string, versionId: string): Promise<WorkspaceVersion | null> {
+    const [row] = await this.#db
+      .select({
+        id: workspaceVersions.id,
+        label: workspaceVersions.label,
+        createdAt: workspaceVersions.createdAt,
+        snapshot: workspaceVersions.snapshot,
+      })
+      .from(workspaceVersions)
+      .where(
+        and(eq(workspaceVersions.id, versionId), eq(workspaceVersions.workspaceId, workspaceId)),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  /**
+   * When the newest version was taken, so an automatic one is not taken too often.
+   *
+   * The check lives on the server because the client that happens to ask is
+   * arbitrary — with three people editing, three clients would otherwise each take
+   * their own automatic version.
+   */
+  async latestVersionAt(workspaceId: string): Promise<Date | null> {
+    const [row] = await this.#db
+      .select({ createdAt: workspaceVersions.createdAt })
+      .from(workspaceVersions)
+      .where(eq(workspaceVersions.workspaceId, workspaceId))
+      .orderBy(desc(workspaceVersions.createdAt))
+      .limit(1);
+    return row?.createdAt ?? null;
   }
 }
 

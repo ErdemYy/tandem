@@ -458,6 +458,83 @@ export const workspaceReplicas = pgTable(
   ],
 );
 
+/**
+ * A comment on a range of a file inside a workspace.
+ *
+ * Comments are per-file — the anchor is a pair of `OpRef`s that resolve inside a
+ * single file's CRDT, not across files (ADR-0016). `quoted` is preserved for the
+ * same reason as `comments.quoted`: once the anchor's characters have been
+ * collected (ADR-0011) the comment stops resolving to a position, and the quote
+ * is what lets it stay readable instead of becoming a comment about nothing.
+ *
+ * `workspaceId` is stored alongside `fileId` even though `fileId` is globally
+ * unique — it lets the "does the caller have access here?" check use the pair
+ * without an extra join, and it makes cross-workspace forgery impossible at the
+ * schema level (ON DELETE CASCADE on the workspace also cleans the comments up).
+ */
+export const workspaceComments = pgTable(
+  'workspace_comments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    fileId: text('file_id')
+      .notNull()
+      .references(() => workspaceFiles.id, { onDelete: 'cascade' }),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => users.id),
+    body: text('body').notNull(),
+    anchor: jsonb('anchor').notNull().$type<CommentAnchor>(),
+    quoted: text('quoted').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    resolvedBy: uuid('resolved_by').references(() => users.id),
+  },
+  (table) => [index('workspace_comments_file').on(table.fileId, table.createdAt)],
+);
+
+/** One file's contribution to a workspace version — the state at that moment. */
+export interface WorkspaceVersionFile {
+  readonly fileId: string;
+  readonly path: string;
+  readonly language: string | null;
+  readonly text: string;
+  readonly versionVector: Record<string, number>;
+}
+
+/** A workspace-scoped named snapshot: everything the tree held at a moment. */
+export interface WorkspaceVersionSnapshot {
+  readonly files: readonly WorkspaceVersionFile[];
+}
+
+/**
+ * A user-visible version of a whole workspace.
+ *
+ * The snapshot is the text of every non-tombstoned file plus the version vector
+ * that produced each one — same rationale as `docVersions.text`, extended over
+ * the file tree. Stored whole (`jsonb`) because restoring reads it whole and
+ * nothing queries inside it.
+ *
+ * Auto-throttling matches v1: at most one automatic version per interval, checked
+ * against `latestVersionAt(workspaceId)`. A named version bypasses the throttle.
+ */
+export const workspaceVersions = pgTable(
+  'workspace_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    label: text('label'),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    snapshot: jsonb('snapshot').notNull().$type<WorkspaceVersionSnapshot>(),
+  },
+  (table) => [index('workspace_versions_workspace').on(table.workspaceId, table.createdAt)],
+);
+
 /** Per-file compaction snapshots. Same rationale as `docSnapshots`, file-scoped. */
 export const fileSnapshots = pgTable(
   'file_snapshots',

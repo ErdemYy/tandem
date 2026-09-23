@@ -6,8 +6,31 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FileTreeOp } from '@tandem/crdt';
 
 import { createTestDb, type TestDb } from '../db/pg.testkit.js';
-import { users, workspaceReplicas } from '../db/schema.js';
+import {
+  users,
+  workspaceReplicas,
+  type CommentAnchor,
+  type WorkspaceVersionSnapshot,
+} from '../db/schema.js';
 import { WorkspaceRepository } from './repository.js';
+
+/** A dummy anchor — the schema does not resolve it, so any well-formed OpRef pair passes. */
+const anchor: CommentAnchor = {
+  start: { id: { client: 'A', seq: 0 }, assoc: -1 },
+  end: { id: { client: 'A', seq: 2 }, assoc: 1 },
+};
+
+async function seedFile(
+  repo: WorkspaceRepository,
+  workspaceId: string,
+  path = '/x.ts',
+): Promise<string> {
+  const fid = randomUUID();
+  await repo.applyTreeOps(workspaceId, 'seed', [
+    { t: 'file.create', id: fid, path, language: null, lamport: 1, client: 'seed' },
+  ]);
+  return fid;
+}
 
 /** Fresh file id per test — the schema PK is global, matching ADR-0016's "128 bits per file". */
 const nid = (): string => randomUUID();
@@ -375,5 +398,173 @@ describe('WorkspaceRepository — claimReplica', () => {
     ]);
     // Exactly one wins.
     expect([aliceOwns, bobOwns].filter(Boolean)).toHaveLength(1);
+  });
+});
+
+describe('WorkspaceRepository — comments', () => {
+  it('adds and lists a comment scoped to one file', async () => {
+    const ws = await repo.create(alice, 'comments');
+    const f1 = await seedFile(repo, ws.id, '/a.ts');
+    const f2 = await seedFile(repo, ws.id, '/b.ts');
+
+    const comment = await repo.addComment({
+      workspaceId: ws.id,
+      fileId: f1,
+      authorId: alice,
+      body: 'hello',
+      anchor,
+      quoted: 'hi',
+    });
+    expect(comment.authorName).toBe('Alice');
+    expect(comment.resolved).toBe(false);
+
+    const listedF1 = await repo.listCommentsForFile(f1);
+    expect(listedF1.map((c) => c.id)).toEqual([comment.id]);
+    // Comments do not leak across files even in the same workspace.
+    expect(await repo.listCommentsForFile(f2)).toEqual([]);
+  });
+
+  it('resolves and unresolves a comment', async () => {
+    const ws = await repo.create(alice, 'resolve');
+    const fid = await seedFile(repo, ws.id);
+    const c = await repo.addComment({
+      workspaceId: ws.id,
+      fileId: fid,
+      authorId: alice,
+      body: 'x',
+      anchor,
+      quoted: '',
+    });
+    expect(await repo.setCommentResolved(ws.id, fid, c.id, alice, true)).toBe(true);
+    expect((await repo.listCommentsForFile(fid))[0]?.resolved).toBe(true);
+    expect(await repo.setCommentResolved(ws.id, fid, c.id, alice, false)).toBe(true);
+    expect((await repo.listCommentsForFile(fid))[0]?.resolved).toBe(false);
+  });
+
+  it('setCommentResolved returns false for the wrong workspace or file', async () => {
+    // A comment id from another file must not be resolvable through this file's route.
+    const ws = await repo.create(alice, 'wrong-scope');
+    const f1 = await seedFile(repo, ws.id, '/one.ts');
+    const f2 = await seedFile(repo, ws.id, '/two.ts');
+    const c = await repo.addComment({
+      workspaceId: ws.id,
+      fileId: f1,
+      authorId: alice,
+      body: 'x',
+      anchor,
+      quoted: '',
+    });
+    expect(await repo.setCommentResolved(ws.id, f2, c.id, alice, true)).toBe(false);
+  });
+
+  it('deletes as author or as workspace owner, refuses otherwise', async () => {
+    const ws = await repo.create(alice, 'delete-comment');
+    const fid = await seedFile(repo, ws.id);
+    await repo.setMemberRole(ws.id, bob, 'editor');
+    const bobComment = await repo.addComment({
+      workspaceId: ws.id,
+      fileId: fid,
+      authorId: bob,
+      body: 'bob wrote this',
+      anchor,
+      quoted: '',
+    });
+    // Alice is not the author but is the owner — allowed.
+    expect(await repo.deleteComment(ws.id, fid, bobComment.id, alice, true)).toBe(true);
+    expect(await repo.listCommentsForFile(fid)).toEqual([]);
+
+    const aliceComment = await repo.addComment({
+      workspaceId: ws.id,
+      fileId: fid,
+      authorId: alice,
+      body: 'alice wrote this',
+      anchor,
+      quoted: '',
+    });
+    // Bob is not the author and not the owner — refused.
+    expect(await repo.deleteComment(ws.id, fid, aliceComment.id, bob, false)).toBe(false);
+    expect((await repo.listCommentsForFile(fid)).length).toBe(1);
+    // Bob deletes his own — actually the alice one, so refused above. Now a new one
+    // authored by bob.
+    const bobsOwn = await repo.addComment({
+      workspaceId: ws.id,
+      fileId: fid,
+      authorId: bob,
+      body: 'bob again',
+      anchor,
+      quoted: '',
+    });
+    expect(await repo.deleteComment(ws.id, fid, bobsOwn.id, bob, false)).toBe(true);
+  });
+});
+
+describe('WorkspaceRepository — versions', () => {
+  const sampleSnapshot: WorkspaceVersionSnapshot = {
+    files: [
+      {
+        fileId: 'file-a',
+        path: '/a.ts',
+        language: 'typescript',
+        text: 'hello',
+        versionVector: { A: 5 },
+      },
+      {
+        fileId: 'file-b',
+        path: '/b.ts',
+        language: null,
+        text: 'world!',
+        versionVector: { B: 3 },
+      },
+    ],
+  };
+
+  it('creates a version and lists it with size but without the snapshot', async () => {
+    const ws = await repo.create(alice, 'versions');
+    const created = await repo.createVersion(ws.id, sampleSnapshot, alice, 'v1');
+    const listed = await repo.listVersions(ws.id);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.id).toBe(created.id);
+    expect(listed[0]?.label).toBe('v1');
+    expect(listed[0]?.size).toBe(5 + 6); // 'hello' + 'world!'
+    // The listing type has no snapshot; TypeScript would fail if we added `.snapshot`.
+    expect(listed[0]?.createdBy).toBe('Alice');
+  });
+
+  it('getVersion returns the full snapshot', async () => {
+    const ws = await repo.create(alice, 'get-version');
+    const created = await repo.createVersion(ws.id, sampleSnapshot, alice, null);
+    const got = await repo.getVersion(ws.id, created.id);
+    expect(got?.snapshot.files).toHaveLength(2);
+    expect(got?.snapshot.files[0]?.text).toBe('hello');
+    expect(got?.label).toBeNull();
+  });
+
+  it('getVersion refuses to cross workspaces', async () => {
+    // A version id from another workspace must not resolve through this workspace's route.
+    const wsA = await repo.create(alice, 'wsA');
+    const wsB = await repo.create(alice, 'wsB');
+    const created = await repo.createVersion(wsA.id, sampleSnapshot, alice, null);
+    expect(await repo.getVersion(wsB.id, created.id)).toBeNull();
+  });
+
+  it('latestVersionAt tracks the most recent version', async () => {
+    const ws = await repo.create(alice, 'latest');
+    expect(await repo.latestVersionAt(ws.id)).toBeNull();
+    const first = await repo.createVersion(ws.id, sampleSnapshot, alice, 'v1');
+    const at1 = await repo.latestVersionAt(ws.id);
+    expect(at1).not.toBeNull();
+    expect(at1?.getTime()).toBe(first.createdAt.getTime());
+    // A newer version wins.
+    await new Promise((r) => setTimeout(r, 5));
+    const second = await repo.createVersion(ws.id, sampleSnapshot, alice, 'v2');
+    const at2 = await repo.latestVersionAt(ws.id);
+    expect(at2?.getTime()).toBe(second.createdAt.getTime());
+  });
+
+  it('listVersions returns an empty size for a snapshot with no files', async () => {
+    const ws = await repo.create(alice, 'empty');
+    await repo.createVersion(ws.id, { files: [] }, alice, 'v1');
+    const listed = await repo.listVersions(ws.id);
+    expect(listed[0]?.size).toBe(0);
   });
 });

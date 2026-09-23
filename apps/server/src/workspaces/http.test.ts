@@ -2,14 +2,33 @@ import cookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
+import { randomUUID } from 'node:crypto';
+
 import { hashPassword } from '../auth/password.js';
 import { SESSION_COOKIE, createSession, resolveSession } from '../auth/sessions.js';
 import { createTestDb, type TestDb } from '../db/pg.testkit.js';
-import { users } from '../db/schema.js';
+import { users, type CommentAnchor, type WorkspaceVersionSnapshot } from '../db/schema.js';
 import { registerAuthRoutes } from '../http/auth-routes.js';
 import { registerWorkspaceHttpRoutes } from './http.js';
 import { WorkspaceRepository } from './repository.js';
 import { MemoryWorkspaceTicketStore, type WorkspaceTicketStore } from './tickets.js';
+
+const anchor: CommentAnchor = {
+  start: { id: { client: 'A', seq: 0 }, assoc: -1 },
+  end: { id: { client: 'A', seq: 2 }, assoc: 1 },
+};
+
+async function seedFile(
+  repo: WorkspaceRepository,
+  workspaceId: string,
+  path = '/x.ts',
+): Promise<string> {
+  const fid = randomUUID();
+  await repo.applyTreeOps(workspaceId, 'seed', [
+    { t: 'file.create', id: fid, path, language: null, lamport: 1, client: 'seed' },
+  ]);
+  return fid;
+}
 
 /**
  * Workspace HTTP surface, against a real PostgreSQL.
@@ -32,7 +51,11 @@ interface Rig {
 
 const rigs: Rig[] = [];
 
-async function startRig(): Promise<Rig> {
+async function startRig(
+  overrides: {
+    currentFiles?: (workspaceId: string) => Promise<WorkspaceVersionSnapshot | null>;
+  } = {},
+): Promise<Rig> {
   const repo = new WorkspaceRepository(pg.db);
   const tickets = new MemoryWorkspaceTicketStore();
 
@@ -49,7 +72,11 @@ async function startRig(): Promise<Rig> {
   // Real auth routes for register/login. The workspace routes call `requireUser`,
   // so a working cookie flow is part of the surface under test.
   registerAuthRoutes(app, { db: pg.db, secureCookies: false });
-  registerWorkspaceHttpRoutes(app, { repository: repo, tickets });
+  registerWorkspaceHttpRoutes(app, {
+    repository: repo,
+    tickets,
+    ...(overrides.currentFiles === undefined ? {} : { currentFiles: overrides.currentFiles }),
+  });
 
   const rig: Rig = {
     app,
@@ -403,5 +430,217 @@ describe('workspace HTTP — WebSocket ticket', () => {
     const { id } = created.json as { id: string };
     const attempt = await bob.call('POST', '/ws-ticket-workspace', { workspaceId: id });
     expect(attempt.status).toBe(404);
+  });
+});
+
+describe('workspace HTTP — comments', () => {
+  it('any member can add and list comments; comments do not cross files', async () => {
+    const rig = await startRig();
+    const alice = new Client(rig);
+    const bob = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    await bob.loginAs(uniqueEmail('bob'), 'Bob');
+    const created = await alice.call('POST', '/workspaces', { title: 'comments' });
+    const { id } = created.json as { id: string };
+    await rig.repo.setMemberRole(id, bob.userId, 'viewer');
+    const f1 = await seedFile(rig.repo, id, '/one.ts');
+    const f2 = await seedFile(rig.repo, id, '/two.ts');
+
+    // Bob is only a viewer, but he may comment — same rule as v1.
+    const added = await bob.call('POST', `/workspaces/${id}/files/${f1}/comments`, {
+      body: 'nit: rename this',
+      anchor,
+      quoted: 'foo',
+    });
+    expect(added.status).toBe(201);
+
+    const listedF1 = await alice.call('GET', `/workspaces/${id}/files/${f1}/comments`);
+    expect(listedF1.status).toBe(200);
+    expect((listedF1.json as { id: string }[]).length).toBe(1);
+
+    // The other file has none — scoping check.
+    const listedF2 = await alice.call('GET', `/workspaces/${id}/files/${f2}/comments`);
+    expect((listedF2.json as { id: string }[]).length).toBe(0);
+  });
+
+  it('refuses to list comments on a file that is not in the workspace', async () => {
+    // A member of workspace A must not see a file of workspace B by naming its id.
+    const rig = await startRig();
+    const alice = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    const wsA = await alice.call('POST', '/workspaces', { title: 'A' });
+    const wsB = await alice.call('POST', '/workspaces', { title: 'B' });
+    const idA = (wsA.json as { id: string }).id;
+    const idB = (wsB.json as { id: string }).id;
+    const fB = await seedFile(rig.repo, idB, '/b.ts');
+    const attempt = await alice.call('GET', `/workspaces/${idA}/files/${fB}/comments`);
+    expect(attempt.status).toBe(404);
+  });
+
+  it('any member can resolve; author or owner can delete', async () => {
+    const rig = await startRig();
+    const alice = new Client(rig);
+    const bob = new Client(rig);
+    const carol = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    await bob.loginAs(uniqueEmail('bob'), 'Bob');
+    await carol.loginAs(uniqueEmail('carol'), 'Carol');
+    const created = await alice.call('POST', '/workspaces', { title: 'resolve' });
+    const { id } = created.json as { id: string };
+    await rig.repo.setMemberRole(id, bob.userId, 'editor');
+    await rig.repo.setMemberRole(id, carol.userId, 'editor');
+    const fid = await seedFile(rig.repo, id);
+
+    const added = await bob.call('POST', `/workspaces/${id}/files/${fid}/comments`, {
+      body: 'ok?',
+      anchor,
+      quoted: '',
+    });
+    const commentId = (added.json as { id: string }).id;
+
+    // Carol, another editor, may resolve.
+    const resolved = await carol.call(
+      'PATCH',
+      `/workspaces/${id}/files/${fid}/comments/${commentId}`,
+      { resolved: true },
+    );
+    expect(resolved.status).toBe(200);
+
+    // Carol may NOT delete Bob's comment.
+    const carolDelete = await carol.call(
+      'DELETE',
+      `/workspaces/${id}/files/${fid}/comments/${commentId}`,
+    );
+    expect(carolDelete.status).toBe(404);
+
+    // Bob may delete his own.
+    const bobDelete = await bob.call(
+      'DELETE',
+      `/workspaces/${id}/files/${fid}/comments/${commentId}`,
+    );
+    expect(bobDelete.status).toBe(200);
+  });
+
+  it('a non-member cannot see or add comments', async () => {
+    const rig = await startRig();
+    const alice = new Client(rig);
+    const stranger = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    await stranger.loginAs(uniqueEmail('stranger'), 'Stranger');
+    const created = await alice.call('POST', '/workspaces', { title: 'private' });
+    const { id } = created.json as { id: string };
+    const fid = await seedFile(rig.repo, id);
+
+    expect((await stranger.call('GET', `/workspaces/${id}/files/${fid}/comments`)).status).toBe(
+      404,
+    );
+    const add = await stranger.call('POST', `/workspaces/${id}/files/${fid}/comments`, {
+      body: 'evil',
+      anchor,
+      quoted: '',
+    });
+    expect(add.status).toBe(404);
+  });
+});
+
+describe('workspace HTTP — versions', () => {
+  const snapshot: WorkspaceVersionSnapshot = {
+    files: [
+      {
+        fileId: 'file-a',
+        path: '/a.ts',
+        language: null,
+        text: 'hello world',
+        versionVector: { A: 3 },
+      },
+    ],
+  };
+
+  it('editors can create a named version; viewers cannot', async () => {
+    const rig = await startRig({ currentFiles: () => Promise.resolve(snapshot) });
+    const alice = new Client(rig);
+    const bob = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    await bob.loginAs(uniqueEmail('bob'), 'Bob');
+    const created = await alice.call('POST', '/workspaces', { title: 'versions' });
+    const { id } = created.json as { id: string };
+    await rig.repo.setMemberRole(id, bob.userId, 'viewer');
+
+    const saved = await alice.call('POST', `/workspaces/${id}/versions`, { label: 'v1' });
+    expect(saved.status).toBe(201);
+    expect((saved.json as { created: boolean }).created).toBe(true);
+
+    // Viewer refused.
+    const bobTry = await bob.call('POST', `/workspaces/${id}/versions`, { label: 'nope' });
+    expect(bobTry.status).toBe(403);
+  });
+
+  it('lists versions without the snapshot, and returns the full one on GET :id', async () => {
+    const rig = await startRig({ currentFiles: () => Promise.resolve(snapshot) });
+    const alice = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    const created = await alice.call('POST', '/workspaces', { title: 'list-versions' });
+    const { id } = created.json as { id: string };
+    const saved = await alice.call('POST', `/workspaces/${id}/versions`, { label: 'v1' });
+    const versionId = (saved.json as { id: string }).id;
+
+    const listed = await alice.call('GET', `/workspaces/${id}/versions`);
+    expect(listed.status).toBe(200);
+    const rows = listed.json as { id: string; size: number }[];
+    expect(rows[0]?.id).toBe(versionId);
+    expect(rows[0]?.size).toBe('hello world'.length);
+    // No text in the listing.
+    expect(JSON.stringify(rows[0])).not.toContain('hello world');
+
+    const full = await alice.call('GET', `/workspaces/${id}/versions/${versionId}`);
+    expect(full.status).toBe(200);
+    const body = full.json as { snapshot: WorkspaceVersionSnapshot };
+    expect(body.snapshot.files[0]?.text).toBe('hello world');
+  });
+
+  it('an automatic version is declined while the interval has not elapsed', async () => {
+    const rig = await startRig({ currentFiles: () => Promise.resolve(snapshot) });
+    const alice = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    const created = await alice.call('POST', '/workspaces', { title: 'auto' });
+    const { id } = created.json as { id: string };
+
+    const first = await alice.call('POST', `/workspaces/${id}/versions`, {});
+    expect(first.status).toBe(201);
+    expect((first.json as { created: boolean }).created).toBe(true);
+
+    // Second automatic ask within the window: throttled to 200 { created: false }.
+    const second = await alice.call('POST', `/workspaces/${id}/versions`, {});
+    expect(second.status).toBe(200);
+    expect((second.json as { created: boolean }).created).toBe(false);
+  });
+
+  it('answers 409 when currentFiles is not wired', async () => {
+    // No currentFiles hook — the server cannot capture state, so the route says
+    // "not loaded" the same way v1 does.
+    const rig = await startRig();
+    const alice = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    const created = await alice.call('POST', '/workspaces', { title: 'no-hook' });
+    const { id } = created.json as { id: string };
+    const attempt = await alice.call('POST', `/workspaces/${id}/versions`, { label: 'v1' });
+    expect(attempt.status).toBe(409);
+  });
+
+  it('a non-member cannot list or fetch versions', async () => {
+    const rig = await startRig({ currentFiles: () => Promise.resolve(snapshot) });
+    const alice = new Client(rig);
+    const stranger = new Client(rig);
+    await alice.loginAs(uniqueEmail('alice'), 'Alice');
+    await stranger.loginAs(uniqueEmail('stranger'), 'Stranger');
+    const created = await alice.call('POST', '/workspaces', { title: 'no-strangers' });
+    const { id } = created.json as { id: string };
+    const saved = await alice.call('POST', `/workspaces/${id}/versions`, { label: 'v1' });
+    const versionId = (saved.json as { id: string }).id;
+
+    expect((await stranger.call('GET', `/workspaces/${id}/versions`)).status).toBe(404);
+    expect((await stranger.call('GET', `/workspaces/${id}/versions/${versionId}`)).status).toBe(
+      404,
+    );
   });
 });
