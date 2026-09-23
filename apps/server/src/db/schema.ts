@@ -15,7 +15,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
-import type { DeleteRange, InsertOp, OpRef } from '@tandem/crdt';
+import type { DeleteRange, FileTreeOp, InsertOp, OpRef } from '@tandem/crdt';
 
 /** Where a comment is attached: the two ends of the range it was made on. */
 export interface CommentAnchor {
@@ -271,7 +271,216 @@ export const docVersions = pgTable(
   (table) => [index('doc_versions_document').on(table.documentId, table.createdAt)],
 );
 
+// =================================================================================
+// Workspaces (ADR-0015, ADR-0016, ADR-0017)
+//
+// v2 tables land alongside the v1 tables above. Server code migrates in steps —
+// this turn brings the schema and the repository; later turns migrate the room, the
+// WebSocket handlers, and the HTTP routes. Nothing here is wired into the running
+// server yet.
+//
+// Naming convention: `workspaces` mirrors `documents`, `workspace_files` names the
+// per-file bookkeeping, `file_ops` and `file_tree_ops` split the two op streams
+// (content per file, tree per workspace), and `workspace_replicas` carries the VV.
+// =================================================================================
+
+export const workspaces = pgTable(
+  'workspaces',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references((): AnyPgColumn => users.id),
+    title: text('title').notNull().default('Untitled workspace'),
+    /**
+     * Hands out `op_counter` values for this workspace's **file-tree** op stream
+     * (ADR-0016). Content ops carry their own per-file counter — see
+     * `workspaceFiles.opCounter` — so the two streams are independent.
+     *
+     * Same "the row lock serialises writers, counter order *is* commit order"
+     * argument as `documents.opCounter` (ADR-0005), only scoped to tree ops.
+     */
+    treeCounter: bigint('tree_counter', { mode: 'number' }).notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (table) => [index('workspaces_owner').on(table.ownerId)],
+);
+
+export const workspaceMembers = pgTable(
+  'workspace_members',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: ['owner', 'editor', 'viewer'] }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.userId] }),
+    index('workspace_members_user').on(table.userId),
+  ],
+);
+
+export const workspaceShareLinks = pgTable(
+  'workspace_share_links',
+  {
+    token: text('token').primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    role: text('role', { enum: ['editor', 'viewer'] }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('workspace_share_links_workspace').on(table.workspaceId)],
+);
+
+/**
+ * One row per file in a workspace, tombstones included (ADR-0016).
+ *
+ * The columns are a flattened `FileRecord` from `@tandem/crdt/file-tree`:
+ * `path`/`language` values are the current LWW-register values, and the
+ * `*Lamport`/`*Client` columns are the register keys. Delete is a single flag with
+ * its own LWW stamp so two concurrent deletes converge on the same `deletedAt`.
+ *
+ * The primary key is a client-supplied opaque `id` — 128 bits of entropy from
+ * `crypto.randomUUID()`. It never changes; rename does not create a new file.
+ */
+export const workspaceFiles = pgTable(
+  'workspace_files',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    createdBy: text('created_by').notNull(),
+    /** Per-file counter, same shape as `documents.op_counter`. */
+    opCounter: bigint('op_counter', { mode: 'number' }).notNull().default(0),
+    path: text('path').notNull(),
+    pathLamport: bigint('path_lamport', { mode: 'number' }).notNull(),
+    pathClient: text('path_client').notNull(),
+    language: text('language'),
+    languageLamport: bigint('language_lamport', { mode: 'number' }).notNull(),
+    languageClient: text('language_client').notNull(),
+    deleted: text('deleted', { enum: ['no', 'yes'] })
+      .notNull()
+      .default('no'),
+    deletedLamport: bigint('deleted_lamport', { mode: 'number' }),
+    deletedClient: text('deleted_client'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('workspace_files_workspace').on(table.workspaceId)],
+);
+
+/**
+ * The append-only log of content ops, scoped per file.
+ *
+ * Same shape as `docOps` but keyed on `file_id`. The per-file counter comes from
+ * `workspaceFiles.opCounter`; anti-entropy scans by `(fileId, opCounter)`.
+ */
+export const fileOps = pgTable(
+  'file_ops',
+  {
+    id: bigserial('id', { mode: 'number' }),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    fileId: text('file_id')
+      .notNull()
+      .references(() => workspaceFiles.id, { onDelete: 'cascade' }),
+    opCounter: bigint('op_counter', { mode: 'number' }).notNull(),
+    kind: text('kind', { enum: ['ins', 'del'] }).notNull(),
+    clientId: text('client_id').notNull(),
+    clientSeq: integer('client_seq'),
+    payload: jsonb('payload').notNull().$type<InsertOp | DeleteRange[]>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.fileId, table.opCounter] }),
+    // Secondary index for workspace-scoped catch-ups (rare; per-file is the hot path).
+    index('file_ops_workspace').on(table.workspaceId, table.opCounter),
+    // A retransmitted insert lands on the same (file, client, seq) triple.
+    uniqueIndex('file_ops_ins_uniq')
+      .on(table.fileId, table.clientId, table.clientSeq)
+      .where(sql`kind = 'ins'`),
+  ],
+);
+
+/**
+ * The append-only log of file-tree ops (ADR-0016).
+ *
+ * One stream per workspace — creates, renames, language changes, deletes. Persisted
+ * so anti-entropy replays them in commit order. `payload` is a `FileTreeOp` from
+ * `@tandem/crdt`, stored whole.
+ */
+export const fileTreeOps = pgTable(
+  'file_tree_ops',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    opCounter: bigint('op_counter', { mode: 'number' }).notNull(),
+    clientId: text('client_id').notNull(),
+    /** The client's `seq` for causality tracking — same as content ops. */
+    clientSeq: integer('client_seq').notNull(),
+    payload: jsonb('payload').notNull().$type<FileTreeOp>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.opCounter] })],
+);
+
+/** Per-workspace replica progress. Same shape as `docReplicas`, workspace-scoped. */
+export const workspaceReplicas = pgTable(
+  'workspace_replicas',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    clientId: text('client_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    versionVector: jsonb('version_vector').$type<Record<string, number>>().notNull().default({}),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.clientId] }),
+    index('workspace_replicas_last_seen').on(table.workspaceId, table.lastSeenAt),
+  ],
+);
+
+/** Per-file compaction snapshots. Same rationale as `docSnapshots`, file-scoped. */
+export const fileSnapshots = pgTable(
+  'file_snapshots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    fileId: text('file_id')
+      .notNull()
+      .references(() => workspaceFiles.id, { onDelete: 'cascade' }),
+    upTo: bigint('up_to', { mode: 'number' }).notNull(),
+    state: bytea('state').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('file_snapshots_latest').on(table.fileId, table.upTo)],
+);
+
 export type Role = 'owner' | 'editor' | 'viewer';
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
 export type DocOp = typeof docOps.$inferSelect;
+export type Workspace = typeof workspaces.$inferSelect;
+export type WorkspaceFile = typeof workspaceFiles.$inferSelect;
+export type FileOp = typeof fileOps.$inferSelect;
+export type FileTreeOpRow = typeof fileTreeOps.$inferSelect;
