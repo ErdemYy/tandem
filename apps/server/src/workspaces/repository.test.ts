@@ -272,6 +272,84 @@ describe('WorkspaceRepository — replica progress', () => {
   });
 });
 
+describe('WorkspaceRepository — findUserByEmail', () => {
+  it('returns the user id for a known address', async () => {
+    const found = await repo.findUserByEmail('alice@example.com');
+    expect(found?.id).toBe(alice);
+  });
+
+  it('returns null for an unknown address', async () => {
+    expect(await repo.findUserByEmail('nobody@example.com')).toBeNull();
+  });
+});
+
+describe('WorkspaceRepository — getSummary', () => {
+  it('returns the workspace row', async () => {
+    const created = await repo.create(alice, 'summary');
+    const summary = await repo.getSummary(created.id);
+    expect(summary).not.toBeNull();
+    expect(summary?.title).toBe('summary');
+    expect(summary?.ownerId).toBe(alice);
+  });
+
+  it('returns null for a soft-deleted workspace', async () => {
+    const created = await repo.create(alice, 'gone');
+    await repo.softDelete(created.id);
+    expect(await repo.getSummary(created.id)).toBeNull();
+  });
+});
+
+describe('WorkspaceRepository — share links', () => {
+  it('creates a link and accepts it as a new member', async () => {
+    const ws = await repo.create(alice, 'shared');
+    const token = await repo.createShareLink(ws.id, alice, 'editor', null);
+    // Enough entropy to be worth calling a credential: 32 random bytes → 43 chars base64url.
+    expect(token.length).toBeGreaterThanOrEqual(43);
+
+    const accepted = await repo.acceptShareLink(token, bob);
+    expect(accepted).toEqual({ workspaceId: ws.id, role: 'editor' });
+    expect(await repo.roleOf(ws.id, bob)).toBe('editor');
+  });
+
+  it('never downgrades an existing role', async () => {
+    // Bob is already the owner (impossible in practice, but the guarantee is
+    // "no downgrade"; owner is the strictest case for it).
+    const ws = await repo.create(alice, 'no-downgrade');
+    await repo.setMemberRole(ws.id, bob, 'owner');
+    const token = await repo.createShareLink(ws.id, alice, 'viewer', null);
+    const accepted = await repo.acceptShareLink(token, bob);
+    // Bob is still owner.
+    expect(accepted).toEqual({ workspaceId: ws.id, role: 'owner' });
+    expect(await repo.roleOf(ws.id, bob)).toBe('owner');
+  });
+
+  it('upgrades an existing viewer to editor', async () => {
+    const ws = await repo.create(alice, 'upgrade');
+    await repo.setMemberRole(ws.id, bob, 'viewer');
+    const token = await repo.createShareLink(ws.id, alice, 'editor', null);
+    const accepted = await repo.acceptShareLink(token, bob);
+    expect(accepted).toEqual({ workspaceId: ws.id, role: 'editor' });
+    expect(await repo.roleOf(ws.id, bob)).toBe('editor');
+  });
+
+  it('returns null for an unknown token', async () => {
+    expect(await repo.acceptShareLink('does-not-exist', bob)).toBeNull();
+  });
+
+  it('returns null for a link whose workspace has been soft-deleted', async () => {
+    const ws = await repo.create(alice, 'gone-link');
+    const token = await repo.createShareLink(ws.id, alice, 'editor', null);
+    await repo.softDelete(ws.id);
+    expect(await repo.acceptShareLink(token, bob)).toBeNull();
+  });
+
+  it('returns null for a link that has expired', async () => {
+    const ws = await repo.create(alice, 'expired');
+    const token = await repo.createShareLink(ws.id, alice, 'editor', new Date(Date.now() - 60_000));
+    expect(await repo.acceptShareLink(token, bob)).toBeNull();
+  });
+});
+
 describe('WorkspaceRepository — claimReplica', () => {
   it('binds a fresh clientId to the caller and confirms it on retry', async () => {
     const workspace = await repo.create(alice, 'claim');

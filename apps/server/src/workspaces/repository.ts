@@ -1,4 +1,6 @@
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { randomBytes } from 'node:crypto';
+
+import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 
 import type { FileTreeOp } from '@tandem/crdt';
 
@@ -9,6 +11,7 @@ import {
   workspaceFiles,
   workspaceMembers,
   workspaceReplicas,
+  workspaceShareLinks,
   workspaces,
   type Role,
 } from '../db/schema.js';
@@ -32,6 +35,14 @@ export interface WorkspaceSummary {
   readonly title: string;
   readonly role: Role;
   readonly ownerName: string;
+  readonly updatedAt: Date;
+}
+
+/** The workspace as `/workspaces/:id` returns it. Same shape as the listing row, minus the role. */
+export interface WorkspaceRecord {
+  readonly id: string;
+  readonly title: string;
+  readonly ownerId: string;
   readonly updatedAt: Date;
 }
 
@@ -166,6 +177,91 @@ export class WorkspaceRepository {
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
       .where(eq(workspaceMembers.workspaceId, workspaceId));
+  }
+
+  /** Looks up a user by their email address. Used when inviting by email. */
+  async findUserByEmail(email: string): Promise<{ id: string } | null> {
+    const [row] = await this.#db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /** The workspace row itself. Returns null for a workspace that has been soft-deleted. */
+  async getSummary(workspaceId: string): Promise<WorkspaceRecord | null> {
+    const [row] = await this.#db
+      .select({
+        id: workspaces.id,
+        title: workspaces.title,
+        ownerId: workspaces.ownerId,
+        updatedAt: workspaces.updatedAt,
+      })
+      .from(workspaces)
+      .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
+      .limit(1);
+    return row ?? null;
+  }
+
+  // ------------------------------------------------------------ share links
+
+  /**
+   * Creates a share link.
+   *
+   * The token is 256 bits from `crypto.randomBytes` because it *is* the credential —
+   * anyone holding it gets the role it names. Short or guessable tokens turn an
+   * "unlisted" workspace into a public one. Same argument as `shareLinks` for v1.
+   */
+  async createShareLink(
+    workspaceId: string,
+    createdBy: string,
+    role: 'editor' | 'viewer',
+    expiresAt: Date | null,
+  ): Promise<string> {
+    const token = randomBytes(32).toString('base64url');
+    await this.#db
+      .insert(workspaceShareLinks)
+      .values({ token, workspaceId, role, createdBy, expiresAt });
+    return token;
+  }
+
+  /**
+   * Redeems a share link, granting membership. Never downgrades an existing role.
+   *
+   * If the caller is already a member with an equal or greater role than the link's
+   * role, the existing role is returned unchanged; otherwise their role is upgraded.
+   * A link to a soft-deleted workspace is treated as invalid.
+   */
+  async acceptShareLink(
+    token: string,
+    userId: string,
+  ): Promise<{ workspaceId: string; role: Role } | null> {
+    const [link] = await this.#db
+      .select({
+        workspaceId: workspaceShareLinks.workspaceId,
+        role: workspaceShareLinks.role,
+      })
+      .from(workspaceShareLinks)
+      .innerJoin(workspaces, eq(workspaces.id, workspaceShareLinks.workspaceId))
+      .where(
+        and(
+          eq(workspaceShareLinks.token, token),
+          isNull(workspaces.deletedAt),
+          or(isNull(workspaceShareLinks.expiresAt), gt(workspaceShareLinks.expiresAt, new Date())),
+        ),
+      )
+      .limit(1);
+
+    if (link === undefined) return null;
+
+    const existing = await this.roleOf(link.workspaceId, userId);
+    if (existing !== null && ROLE_RANK[existing] >= ROLE_RANK[link.role]) {
+      return { workspaceId: link.workspaceId, role: existing };
+    }
+
+    await this.setMemberRole(link.workspaceId, userId, link.role);
+    return { workspaceId: link.workspaceId, role: link.role };
   }
 
   // ------------------------------------------------------------ files
