@@ -409,7 +409,13 @@ button.link {
   font-weight: 600;
 }
 
-/* ---------------------------------------------------------------- dialog */
+/* --------------------------------------------------------------- Dialogs
+ * Overlays for Share, Version history, etc. Modern product treatment: soft blur
+ * backdrop, elevated card with rounded corners, clear header / body / footer
+ * sections. Every dialog currently renders inside `.overlay > .card` — the JSX only
+ * needs to add `.dialog-header`, `.dialog-body` and `.dialog-footer` when it wants
+ * the sectioning, and works unchanged when it does not.
+ */
 
 .overlay {
   position: fixed;
@@ -417,71 +423,363 @@ button.link {
   display: grid;
   place-items: center;
   padding: 1rem;
-  background: rgb(0 0 0 / 45%);
+  background: color-mix(in srgb, #000 65%, transparent);
+  backdrop-filter: blur(10px) saturate(120%);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  z-index: 100;
+  animation: overlay-in 140ms ease-out;
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .overlay .card {
-  width: min(32rem, 100%);
-  max-height: 90vh;
-  overflow: auto;
+  width: min(34rem, 100%);
+  max-height: 88vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.05) inset,
+    0 24px 60px -20px rgba(0, 0, 0, 0.6);
+  animation: card-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.overlay .card > h2 {
+  margin: 0;
+  padding: 1.15rem 1.35rem 0.85rem;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg-strong);
+  border-bottom: 1px solid var(--border);
+}
+
+.overlay .card > *:not(h2) {
+  padding: 0 1.35rem;
+}
+
+.overlay .card > *:first-child:not(h2) {
+  padding-top: 1.35rem;
+}
+
+.overlay .card > *:last-child {
+  padding-bottom: 1.35rem;
+}
+
+.overlay .card > form,
+.overlay .card > .row {
+  padding-top: 1rem;
+  padding-bottom: 0;
+}
+
+.overlay .card .row.gap {
+  gap: 0.55rem;
+}
+
+.overlay .card input,
+.overlay .card select {
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.overlay .card input:focus,
+.overlay .card select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.overlay .card button:not(.link) {
+  padding: 0.55rem 0.85rem;
+  border-radius: 8px;
+  font-weight: 500;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+
+.overlay .card button:not(.link):not(:disabled):hover {
+  border-color: var(--border-strong);
+  background: var(--bg);
+}
+
+.overlay .card button.primary {
+  background: linear-gradient(180deg, var(--accent-strong) 0%, var(--accent) 100%);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: #fff;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.14) inset,
+    0 4px 12px -6px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.overlay .card button.primary:hover {
+  filter: brightness(1.05);
+}
+
+.overlay .card button.link {
+  color: var(--muted);
+  text-decoration: none;
+  align-self: flex-start;
+  padding: 0.45rem 0;
+  font-weight: 500;
+}
+
+.overlay .card button.link:hover {
+  color: var(--fg);
+}
+
+/* --------------------------------------------------------------- Share dialog
+ * The invite row, the section label, the members list with avatars, and the
+ * share-link row with a copy button. The members list becomes scrollable when it
+ * grows past a couple of names, but the header + invite row stay fixed at the top.
+ */
+
+.share-invite {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.4rem;
+  margin: 0.85rem 0 0;
+  padding-top: 0 !important;
+}
+
+.share-section-label {
+  margin: 1rem 0 0.15rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 
 .members {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 0.15rem 0 0;
+  padding: 0 !important;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.1rem;
+  max-height: 18rem;
+  overflow: auto;
 }
 
 .members li {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.375rem 0;
-  border-bottom: 1px solid var(--border);
+  gap: 0.65rem;
+  padding: 0.55rem 0.55rem;
+  border-radius: 10px;
+  transition: background 120ms ease;
 }
 
-.members li span:first-child {
+.members li:hover {
+  background: var(--bg);
+}
+
+.member-avatar {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: linear-gradient(135deg, var(--accent), var(--accent-cyan));
+  letter-spacing: 0.02em;
+}
+
+.member-info {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
-/* ---------------------------------------------------------------- versions */
+.member-name {
+  color: var(--fg);
+  font-weight: 500;
+  font-size: 0.875rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.member-email {
+  color: var(--muted);
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.members li .link {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  background: none;
+  border: none;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.members li .link:hover {
+  color: var(--off);
+  background: color-mix(in srgb, var(--off) 8%, transparent);
+}
+
+.share-link-row {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 1rem;
+  padding-top: 1rem !important;
+  border-top: 1px solid var(--border);
+}
+
+.share-link-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.8125rem;
+}
+
+.overlay .card .secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  padding: 0.5rem 0.8rem;
+  border-radius: 8px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.overlay .card .secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 0.75rem !important;
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+/* --------------------------------------------------------------- Versions list
+ * Snapshots of the document; each entry can be previewed and restored.
+ */
 
 .versions {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 0.5rem 0 0;
+  padding: 0 !important;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  max-height: 16rem;
+  gap: 0.1rem;
+  max-height: 18rem;
   overflow: auto;
 }
 
 .versions li {
   display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  padding: 0.375rem 0;
-  border-bottom: 1px solid var(--border);
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.55rem;
+  border-radius: 8px;
+  transition: background 120ms ease;
 }
 
-.versions li span:first-child {
+.versions li:hover {
+  background: var(--bg);
+}
+
+.version-info {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.version-info span:first-child {
+  color: var(--fg);
   font-weight: 500;
+  font-size: 0.875rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version-info .muted {
+  font-size: 0.7rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version-save-row {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.85rem;
+}
+
+.version-save-row input {
+  flex: 1;
+}
+
+.version-footer {
+  justify-content: space-between;
+}
+
+.overlay .card .secondary.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .preview {
-  margin: 0;
-  padding: 0.75rem;
+  margin: 0.5rem 0 0;
+  padding: 0.85rem 1rem;
   max-height: 12rem;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
-  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 0.8125rem;
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -503,19 +801,126 @@ button.link {
   background: color-mix(in srgb, var(--warn) 28%, transparent);
 }
 
-.comment-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* --------------------------------------------------------------- Comment panel
+ * A right-side drawer, not an overlay dialog. It slides in beside the editor and
+ * shares its scroll surface — comments live with the text they belong to.
+ */
+
+.panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(380px, 100%);
+  z-index: 90;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  background: var(--bg-elevated);
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 32px -12px rgba(0, 0, 0, 0.4);
+  animation: panel-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes panel-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.panel > header h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--fg-strong);
+  letter-spacing: -0.005em;
+}
+
+.panel > header button {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8125rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.panel > header button:hover {
+  color: var(--fg);
+  border-color: var(--border-strong);
+}
+
+.panel > *:not(header) {
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+
+.panel > .error,
+.panel > p.muted {
+  padding-top: 1rem;
+}
+
+.comment-draft {
+  margin: 1rem 0;
+  padding: 0.85rem !important;
+  padding-left: 0.85rem !important;
+  padding-right: 0.85rem !important;
+  border: 1px solid var(--accent-soft);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent-soft) 40%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.comment-draft .quoted {
+  margin: 0;
+  padding: 0.4rem 0.55rem;
+  background: var(--bg);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  font-size: 0.8125rem;
+  color: var(--fg);
+}
+
+.comment-list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  flex: 1;
+  overflow: auto;
 }
 
 .comment {
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.6rem 0.7rem;
+  border-radius: 12px;
+  background: var(--bg);
+  padding: 0.75rem 0.85rem;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.comment:hover {
+  border-color: var(--border-strong);
 }
 
 .comment.resolved,
@@ -527,40 +932,131 @@ button.link {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  margin-bottom: 0.35rem;
+  margin-bottom: 0.4rem;
+  font-size: 0.8125rem;
+}
+
+.comment-head strong {
+  color: var(--fg-strong);
+  font-weight: 600;
 }
 
 .badge {
-  font-size: 0.75rem;
+  font-size: 0.6875rem;
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 0 0.45rem;
+  padding: 1px 8px;
   color: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.comment .badge {
+  background: var(--bg-elevated);
+}
+
+.comment .badge[data-testid='comment-outdated'] {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
 .quoted {
-  margin: 0 0 0.4rem;
-  padding-left: 0.6rem;
-  border-left: 3px solid var(--border);
+  margin: 0 0 0.5rem;
+  padding: 0.4rem 0.55rem;
+  border-left: 3px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border-radius: 4px;
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .comment-body {
-  margin: 0 0 0.5rem;
+  margin: 0 0 0.6rem;
+  color: var(--fg);
+  font-size: 0.875rem;
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.comment .row {
+  gap: 0.3rem;
+}
+
+.comment button {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.comment button:hover {
+  color: var(--fg);
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
 }
 
 .comment-draft textarea {
   width: 100%;
   font: inherit;
-  padding: 0.4rem;
+  padding: 0.6rem;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 8px;
   background: var(--bg);
+  color: var(--fg);
+  resize: vertical;
+  min-height: 4rem;
+}
+
+.comment-draft textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.comment-draft button[type='submit'] {
+  background: linear-gradient(180deg, var(--accent-strong) 0%, var(--accent) 100%);
+  color: #fff;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  padding: 0.4rem 0.85rem;
+  border-radius: 8px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.comment-draft button[type='button'] {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  padding: 0.4rem 0.85rem;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.panel > button.link {
+  align-self: flex-start;
+  padding: 0.85rem 0;
+  color: var(--muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8125rem;
+  text-decoration: none;
+}
+
+.panel > button.link:hover {
   color: var(--fg);
 }
 
@@ -1425,6 +1921,11 @@ button.link {
 .editor-page .cm-selectionBackground,
 .editor-page .cm-focused .cm-selectionBackground {
   background: var(--accent-soft) !important;
+}
+
+.editor-page .cm-placeholder {
+  color: var(--subtle);
+  font-style: italic;
 }
 
 .editor-page .error.banner {

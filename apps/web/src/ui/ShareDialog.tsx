@@ -8,6 +8,20 @@ import { ApiError, api, type Member } from '../api/client.js';
  * The role a link grants is chosen when it is created, not when it is followed, so a
  * link that leaks cannot be upgraded by whoever finds it.
  */
+
+function MemberAvatar({ name }: { name: string }): React.ReactElement {
+  const initials = name
+    .split(/\s+/)
+    .map((part) => part.charAt(0).toUpperCase())
+    .slice(0, 2)
+    .join('');
+  return (
+    <span className="member-avatar" aria-hidden>
+      {initials || '·'}
+    </span>
+  );
+}
+
 export function ShareDialog({
   documentId,
   onClose,
@@ -73,10 +87,10 @@ export function ShareDialog({
       }}
     >
       <div className="card" role="dialog" aria-label="Share document" data-testid="share-dialog">
-        <h2>Share</h2>
+        <h2>Share this document</h2>
 
         <form
-          className="row gap"
+          className="share-invite"
           onSubmit={(event) => {
             void invite(event);
           }}
@@ -97,8 +111,8 @@ export function ShareDialog({
             <option value="editor">can edit</option>
             <option value="viewer">can view</option>
           </select>
-          <button type="submit" data-testid="share-submit">
-            Share
+          <button type="submit" className="primary" data-testid="share-submit">
+            Invite
           </button>
         </form>
 
@@ -108,11 +122,16 @@ export function ShareDialog({
           </p>
         )}
 
+        <div className="share-section-label">People with access</div>
         <ul className="members" data-testid="members">
           {members.map((member) => (
             <li key={member.userId}>
-              <span>{member.displayName}</span>
-              <span className="muted">{member.role}</span>
+              <MemberAvatar name={member.displayName} />
+              <div className="member-info">
+                <span className="member-name">{member.displayName}</span>
+                <span className="member-email">{member.email}</span>
+              </div>
+              <span className={`role-badge role-${member.role}`}>{member.role}</span>
               {member.role !== 'owner' && (
                 <button
                   type="button"
@@ -128,29 +147,55 @@ export function ShareDialog({
           ))}
         </ul>
 
-        <div className="row gap">
-          <button
-            type="button"
-            onClick={() => {
-              void createLink();
-            }}
-            data-testid="create-link"
-          >
-            Create share link
-          </button>
-          {link !== null && (
-            <input
-              readOnly
-              value={link}
-              data-testid="share-link"
-              onFocus={(e) => e.target.select()}
-            />
+        <div className="share-link-row">
+          {link === null ? (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                void createLink();
+              }}
+              data-testid="create-link"
+            >
+              <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+                <path
+                  d="M8 12a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.8.8M12 8a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.8-.8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              </svg>
+              Create share link
+            </button>
+          ) : (
+            <>
+              <input
+                readOnly
+                value={link}
+                data-testid="share-link"
+                onFocus={(e) => e.target.select()}
+              />
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(link);
+                }}
+                aria-label="Copy link"
+                title="Copy to clipboard"
+              >
+                Copy
+              </button>
+            </>
           )}
         </div>
 
-        <button type="button" className="link" onClick={onClose} data-testid="close-share">
-          Close
-        </button>
+        <div className="dialog-footer">
+          <button type="button" className="link" onClick={onClose} data-testid="close-share">
+            Done
+          </button>
+        </div>
       </div>
     </div>
   );

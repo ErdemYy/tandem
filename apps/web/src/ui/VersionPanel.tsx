@@ -76,10 +76,10 @@ export function VersionPanel({
       }}
     >
       <div className="card" role="dialog" aria-label="Version history" data-testid="version-panel">
-        <h2>History</h2>
+        <h2>Version history</h2>
 
         {canEdit && (
-          <div className="row gap">
+          <div className="version-save-row">
             <input
               placeholder="Name this version"
               value={label}
@@ -88,12 +88,13 @@ export function VersionPanel({
             />
             <button
               type="button"
+              className="primary"
               onClick={() => {
                 void save();
               }}
               data-testid="save-version"
             >
-              Save version
+              Save
             </button>
           </div>
         )}
@@ -107,30 +108,37 @@ export function VersionPanel({
         {versions === null && <p className="muted">Loading…</p>}
         {versions?.length === 0 && (
           <p className="muted" data-testid="no-versions">
-            No versions saved yet.
+            No versions saved yet. Save one to remember this state.
           </p>
         )}
 
-        <ul className="versions" data-testid="versions">
-          {versions?.map((version) => (
-            <li key={version.id}>
-              <span>{version.label ?? 'Automatic'}</span>
-              <span className="muted">
-                {new Date(version.createdAt).toLocaleString()}
-                {version.createdBy === null ? '' : ` · ${version.createdBy}`}
-              </span>
-              <button
-                type="button"
-                className="link"
-                onClick={() => {
-                  void show(version.id);
-                }}
-              >
-                Preview
-              </button>
-            </li>
-          ))}
-        </ul>
+        {versions !== null && versions.length > 0 && (
+          <>
+            <div className="share-section-label">Saved versions</div>
+            <ul className="versions" data-testid="versions">
+              {versions.map((version) => (
+                <li key={version.id}>
+                  <div className="version-info">
+                    <span>{version.label ?? 'Automatic'}</span>
+                    <span className="muted">
+                      {new Date(version.createdAt).toLocaleString()}
+                      {version.createdBy === null ? '' : ` · ${version.createdBy}`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={preview?.id === version.id ? 'secondary is-active' : 'secondary'}
+                    onClick={() => {
+                      void show(version.id);
+                    }}
+                  >
+                    Preview
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
 
         {preview !== null && (
           <>
@@ -138,24 +146,38 @@ export function VersionPanel({
               {preview.text}
             </pre>
             {canEdit && (
-              <button
-                type="button"
-                className="primary"
-                data-testid="restore-version"
-                onClick={() => {
-                  onRestore(preview.text);
-                  onClose();
-                }}
-              >
-                Restore this version
-              </button>
+              <div className="dialog-footer version-footer">
+                <button
+                  type="button"
+                  className="link"
+                  onClick={onClose}
+                  data-testid="close-versions"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  data-testid="restore-version"
+                  onClick={() => {
+                    onRestore(preview.text);
+                    onClose();
+                  }}
+                >
+                  Restore this version
+                </button>
+              </div>
             )}
           </>
         )}
 
-        <button type="button" className="link" onClick={onClose} data-testid="close-versions">
-          Close
-        </button>
+        {preview === null && (
+          <div className="dialog-footer">
+            <button type="button" className="link" onClick={onClose} data-testid="close-versions">
+              Close
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

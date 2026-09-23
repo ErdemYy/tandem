@@ -1,7 +1,7 @@
 import { markdown } from '@codemirror/lang-markdown';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { EditorState } from '@codemirror/state';
-import { EditorView, keymap, lineNumbers } from '@codemirror/view';
+import { EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, type Comment, type Me, type Role } from '../api/client.js';
@@ -222,6 +222,7 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
             doc: doc.toString(),
             extensions: [
               lineNumbers(),
+              placeholder('Start typing — everything you type is a CRDT operation.'),
               // CodeMirror's editable element is a bare contenteditable div, which a
               // screen reader announces as an unnamed text field. This is the only way
               // to name it, because the element is created by the view rather than by us.
