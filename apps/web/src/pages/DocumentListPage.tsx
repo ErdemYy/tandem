@@ -6,10 +6,32 @@ import { ThemeToggle } from '../theme/theme.js';
 
 /**
  * The dashboard: brand and account controls in the header, a heading and a "new
- * document" call to action, a search input over the document grid, and cards for
- * each document. Uses the same tokens as the rest of the app so the theme toggle
- * flips it in place.
+ * document" call to action, a search input, and the documents split into two
+ * groups — the ones this account owns, and the ones shared with it. Uses the same
+ * tokens as the rest of the app so the theme toggle flips it in place.
  */
+
+/**
+ * A short human relative time. Not internationalised on purpose: the surface here
+ * is small enough that a single-locale label is not worth pulling `Intl.RelativeTimeFormat`
+ * for, and the values that matter — "just now", "5 min", "yesterday" — are the same
+ * length in every language a professional would want.
+ */
+function relativeTime(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '';
+  const seconds = Math.max(1, Math.round((Date.now() - then) / 1000));
+  if (seconds < 60) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${String(minutes)} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${String(hours)}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${String(days)}d ago`;
+  const weeks = Math.round(days / 7);
+  if (weeks < 5) return `${String(weeks)}w ago`;
+  return new Date(then).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
 export function DocumentListPage({
   me,
   onSignedOut,
@@ -41,11 +63,20 @@ export function DocumentListPage({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (documents === null) return null;
-    if (q === '') return documents;
-    return documents.filter(
-      (doc) => doc.title.toLowerCase().includes(q) || doc.ownerName.toLowerCase().includes(q),
+    const base =
+      q === ''
+        ? documents
+        : documents.filter(
+            (doc) => doc.title.toLowerCase().includes(q) || doc.ownerName.toLowerCase().includes(q),
+          );
+    // Newest first — most recent activity at the top, the familiar shape.
+    return [...base].sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     );
   }, [documents, query]);
+
+  const owned = useMemo(() => (filtered ?? []).filter((doc) => doc.role === 'owner'), [filtered]);
+  const shared = useMemo(() => (filtered ?? []).filter((doc) => doc.role !== 'owner'), [filtered]);
 
   const initials = me.displayName
     .split(/\s+/)
@@ -83,7 +114,10 @@ export function DocumentListPage({
 
         <section className="dashboard-hero">
           <div>
-            <h1>Your documents</h1>
+            <h1>
+              Your documents
+              {documents !== null && <span className="doc-count">{documents.length}</span>}
+            </h1>
             <p>Everything you have created or been shared on.</p>
           </div>
           <button
@@ -156,27 +190,10 @@ export function DocumentListPage({
         )}
 
         {filtered !== null && documents !== null && documents.length > 0 && (
-          <ul className="dashboard-grid">
-            {filtered.map((document) => (
-              <li key={document.id}>
-                <a
-                  className="doc-card"
-                  href={`/d/${document.id}`}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    navigate({ name: 'document', id: document.id });
-                  }}
-                >
-                  <span className="doc-title">{document.title || 'Untitled'}</span>
-                  <div className="doc-meta">
-                    <span className={`role-badge role-${document.role}`}>{document.role}</span>
-                    <span>·</span>
-                    <span>{document.ownerName}</span>
-                  </div>
-                </a>
-              </li>
-            ))}
-          </ul>
+          <>
+            {owned.length > 0 && <DocumentSection title="Owned by you" documents={owned} />}
+            {shared.length > 0 && <DocumentSection title="Shared with you" documents={shared} />}
+          </>
         )}
 
         {filtered !== null &&
@@ -185,5 +202,96 @@ export function DocumentListPage({
           documents.length > 0 && <p className="muted">No documents match “{query}”.</p>}
       </div>
     </main>
+  );
+}
+
+/**
+ * A titled group of cards. Split out because the empty and one-item cases both need a
+ * label to make sense in context — "Shared with you" being empty is not the same as
+ * hiding it, but hiding it is what the design wants, so this component simply is not
+ * rendered in that case.
+ */
+function DocumentSection({
+  title,
+  documents,
+}: {
+  title: string;
+  documents: readonly DocumentSummary[];
+}): React.ReactElement {
+  return (
+    <section className="doc-section">
+      <div className="doc-section-head">
+        <h2>{title}</h2>
+        <span className="doc-section-count">{documents.length}</span>
+      </div>
+      <ul className="dashboard-grid">
+        {documents.map((document) => (
+          <li key={document.id}>
+            <a
+              className="doc-card"
+              href={`/d/${document.id}`}
+              onClick={(event) => {
+                event.preventDefault();
+                navigate({ name: 'document', id: document.id });
+              }}
+            >
+              <div className="doc-card-body">
+                <div className="doc-card-icon" aria-hidden>
+                  <svg viewBox="0 0 24 24" width="18" height="18">
+                    <path
+                      d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M14 3v4h5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+                    <line
+                      x1="8"
+                      y1="12"
+                      x2="16"
+                      y2="12"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1="8"
+                      y1="15"
+                      x2="14"
+                      y2="15"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1="8"
+                      y1="18"
+                      x2="12"
+                      y2="18"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </div>
+                <span className="doc-title">{document.title || 'Untitled'}</span>
+              </div>
+              <div className="doc-meta">
+                <span className={`role-badge role-${document.role}`}>{document.role}</span>
+                <span className="doc-meta-owner">{document.ownerName}</span>
+                <span className="doc-meta-time">{relativeTime(document.updatedAt)}</span>
+              </div>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

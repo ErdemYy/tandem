@@ -378,71 +378,158 @@ export function EditorPage({ docId, me }: { docId: string; me: Me }): React.Reac
 
   return (
     <div className="editor-page">
-      <header>
-        <button
-          type="button"
-          className="link"
-          onClick={() => {
-            navigate({ name: 'list' });
-          }}
-        >
-          ← Documents
-        </button>
+      <header className="editor-topbar">
+        <div className="editor-topbar-left">
+          <button
+            type="button"
+            className="icon-btn ghost back-btn"
+            aria-label="Back to documents"
+            title="Back to documents"
+            onClick={() => {
+              navigate({ name: 'list' });
+            }}
+          >
+            <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
+              <path
+                d="M12 4l-6 6 6 6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+          <div className="editor-title-wrap">
+            <input
+              className="editor-title"
+              value={title}
+              placeholder="Untitled document"
+              aria-label="Document title"
+              data-testid="title"
+              readOnly={!canEdit}
+              onChange={(event) => setTitle(event.target.value)}
+              onBlur={(event) => {
+                if (canEdit) void rename(event.target.value);
+              }}
+            />
+            {/*
+              Announced when it changes, politely. Losing the connection is the one
+              thing here a person needs to be told about without looking, and
+              "Offline" appearing silently in a corner tells only the people who can
+              see the corner.
+            */}
+            <div className="editor-meta" aria-live="polite">
+              {role !== null && (
+                <span className={`chip role role-${role}`} data-testid="role">
+                  {role}
+                </span>
+              )}
+              <span className={`chip status status-${status}`} data-testid="status">
+                <span className="chip-dot" aria-hidden />
+                {STATUS_LABEL[status]}
+              </span>
+              <span className="chip save" data-testid="pending">
+                {pending > 0 ? `${String(pending)} unsaved` : 'Saved'}
+              </span>
+              {peerCount > 0 && (
+                <span className="chip peers" data-testid="peers">
+                  <svg viewBox="0 0 20 20" width="12" height="12" aria-hidden>
+                    <circle cx="10" cy="7" r="3" fill="currentColor" />
+                    <path
+                      d="M3.5 17c1.4-3.2 3.9-4.5 6.5-4.5s5.1 1.3 6.5 4.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  {peerCount} other{peerCount === 1 ? '' : 's'}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
 
-        <input
-          className="title-input"
-          value={title}
-          placeholder="Untitled"
-          // A placeholder is not a label: it disappears the moment there is a title, and
-          // a screen reader then announces an unnamed text field in the toolbar.
-          aria-label="Document title"
-          data-testid="title"
-          readOnly={!canEdit}
-          onChange={(event) => setTitle(event.target.value)}
-          onBlur={(event) => {
-            if (canEdit) void rename(event.target.value);
-          }}
-        />
-
-        {/*
-          Announced when it changes, politely. Losing the connection is the one thing
-          here a person needs to be told about without looking, and "Offline" appearing
-          silently in a corner tells only the people who can see the corner.
-        */}
-        <div className="meta" aria-live="polite">
-          {peerCount > 0 && (
-            <span data-testid="peers">
-              {peerCount} other{peerCount === 1 ? '' : 's'}
-            </span>
-          )}
-          {role !== null && <span data-testid="role">{role}</span>}
-          <span className={`status status-${status}`} data-testid="status">
-            {STATUS_LABEL[status]}
-          </span>
-          <span data-testid="pending">{pending > 0 ? `${String(pending)} unsaved` : 'Saved'}</span>
-          <button type="button" onClick={openComments} data-testid="open-comments">
+        <div className="editor-topbar-right">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={openComments}
+            data-testid="open-comments"
+          >
+            <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+              <path
+                d="M3.5 5.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H8l-3.5 3v-3H5.5a2 2 0 0 1-2-2v-6z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            </svg>
             Comment
           </button>
           <button
             type="button"
+            className="icon-btn"
             onClick={() => {
               setShowingHistory(true);
             }}
             data-testid="open-history"
           >
+            <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+              <circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path
+                d="M10 6v4l2.5 1.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
             History
           </button>
           {role === 'owner' && (
             <button
               type="button"
+              className="icon-btn accent"
               onClick={() => {
                 setSharing(true);
               }}
               data-testid="open-share"
             >
+              <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+                <circle
+                  cx="6"
+                  cy="10"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <circle
+                  cx="14"
+                  cy="5.5"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <circle
+                  cx="14"
+                  cy="14.5"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <line x1="8" y1="8.8" x2="12" y2="6.5" stroke="currentColor" strokeWidth="1.5" />
+                <line x1="8" y1="11.2" x2="12" y2="13.5" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
               Share
             </button>
           )}
+          <span className="topbar-divider" aria-hidden />
           <ThemeToggle />
         </div>
       </header>
