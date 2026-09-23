@@ -19,8 +19,14 @@ import { ERROR_CODES, LIMITS } from './limits.js';
  * The plan versioned the snapshot format but not the wire format. Adding the field
  * costs one integer now and is the only thing that makes the binary format planned for
  * after the MVP introducible without a flag day.
+ *
+ * Version 2 introduces workspaces (ADR-0015, ADR-0017): a single socket now carries
+ * ops for several files, and the file tree itself is a CRDT (ADR-0016). Version 1 is
+ * still exported for the code paths that have not migrated yet — the server and
+ * client migrations happen in separate turns so each one can be reviewed on its own.
  */
 export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION_V2 = 2;
 
 // ---------------------------------------------------------------- CRDT primitives
 
@@ -177,6 +183,237 @@ export const serverMessageSchema = z.discriminatedUnion('t', [
   pongMessageSchema,
 ]);
 
+// =================================================================================
+// Protocol v2 — workspaces on the wire (ADR-0017)
+//
+// The v2 message set is scoped to a workspace. Content ops carry a `fileId`; the
+// file tree itself is a CRDT (ADR-0016) and its ops travel on the same socket. A
+// single connection now serves several files at once.
+//
+// Everything below is additive to what precedes it. Both message sets export their
+// own discriminated unions, so the server and the client can migrate in separate
+// steps without either side speaking a hybrid dialect at any point.
+// =================================================================================
+
+// ---------------------------------------------------------------- CRDT primitives (v2)
+
+/** Opaque file identity. 128 bits of entropy at creation time; never reused. */
+const fileId = z.string().min(1).max(64);
+
+const path = z.string().min(1).max(LIMITS.maxFilePathLength);
+const language = z.string().min(1).max(LIMITS.maxLanguageLength).nullable();
+const lamport = z.number().int().min(0);
+
+/**
+ * One operation against the file tree. Each op carries the Lamport clock the sender
+ * held when it produced the op — so a tree op and a content op from the same client
+ * are already totally ordered against each other, which is how the two CRDTs stay
+ * consistent under adversarial delivery.
+ */
+export const fileTreeOpSchema = z.discriminatedUnion('t', [
+  z.object({
+    t: z.literal('file.create'),
+    id: fileId,
+    path,
+    language,
+    lamport,
+    client: clientId,
+  }),
+  z.object({
+    t: z.literal('file.rename'),
+    id: fileId,
+    path,
+    lamport,
+    client: clientId,
+  }),
+  z.object({
+    t: z.literal('file.setLanguage'),
+    id: fileId,
+    language,
+    lamport,
+    client: clientId,
+  }),
+  z.object({
+    t: z.literal('file.delete'),
+    id: fileId,
+    lamport,
+    client: clientId,
+  }),
+]);
+
+/**
+ * A summary of a file the server hands back on join — enough to render the explorer
+ * without loading any content. `lastSeq` is the highest content-op counter the
+ * server has persisted for this file, so the client can decide whether it has a
+ * catch-up to do on the files it has open.
+ */
+export const fileSummarySchema = z.object({
+  id: fileId,
+  path,
+  language,
+  lastSeq: z.number().int().min(0),
+});
+
+/** The file-tree state at join time, delivered as a flat list of records. */
+export const fileTreeStateSchema = z.array(
+  z.object({
+    id: fileId,
+    path,
+    language,
+    pathLamport: lamport,
+    pathClient: clientId,
+    languageLamport: lamport,
+    languageClient: clientId,
+    deleted: z.boolean(),
+  }),
+);
+
+/**
+ * Awareness in v2. Grows a `fileId`: a peer's cursor is only meaningful in the file
+ * they are looking at, and a peer with no file open is between files.
+ */
+export const awarenessStateV2Schema = z.object({
+  user: z.object({
+    name: z.string().min(1).max(LIMITS.maxUserNameLength),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  }),
+  fileId: fileId.nullable(),
+  cursor: z
+    .object({
+      anchor: opRefSchema,
+      head: opRefSchema,
+    })
+    .nullable(),
+});
+
+// ------------------------------------------------------------- v2 client → server
+
+export const workspaceJoinMessageSchema = z.object({
+  t: z.literal('workspace.join'),
+  v: z.literal(PROTOCOL_VERSION_V2),
+  workspaceId: z.string().min(1).max(128),
+  clientId,
+  sv: versionVectorSchema,
+  /**
+   * Files the reloading tab is asking the server to catch it up on straight away.
+   * Everything else has to wait for a `file.open`. Bounded so a tab cannot ask the
+   * server to snapshot every file in a big workspace on one join.
+   */
+  openFileIds: z.array(fileId).max(LIMITS.maxOpenFilesPerJoin),
+  ticket: z.string().min(16).max(128),
+});
+
+export const fileOpenMessageSchema = z.object({
+  t: z.literal('file.open'),
+  fileId,
+});
+
+export const fileCloseMessageSchema = z.object({
+  t: z.literal('file.close'),
+  fileId,
+});
+
+export const clientFileUpdateMessageSchema = z.object({
+  t: z.literal('file.update'),
+  fileId,
+  mid: z.number().int().min(0),
+  update: updateSchema,
+});
+
+export const clientTreeUpdateMessageSchema = z.object({
+  t: z.literal('tree.update'),
+  mid: z.number().int().min(0),
+  ops: z.array(fileTreeOpSchema).min(1).max(LIMITS.maxTreeOpsPerMessage),
+});
+
+export const clientAwarenessV2MessageSchema = z.object({
+  t: z.literal('awareness'),
+  state: awarenessStateV2Schema.nullable(),
+});
+
+export const clientMessageV2Schema = z.discriminatedUnion('t', [
+  workspaceJoinMessageSchema,
+  fileOpenMessageSchema,
+  fileCloseMessageSchema,
+  clientFileUpdateMessageSchema,
+  clientTreeUpdateMessageSchema,
+  clientAwarenessV2MessageSchema,
+  pingMessageSchema,
+]);
+
+// ------------------------------------------------------------- v2 server → client
+
+export const workspaceSyncMessageSchema = z.object({
+  t: z.literal('workspace.sync'),
+  v: z.literal(PROTOCOL_VERSION_V2),
+  workspaceId: z.string().min(1).max(128),
+  role: roleSchema,
+  /** Every file the workspace has, tombstones included. See ADR-0016 for why tombstones. */
+  files: z.array(fileSummarySchema).max(LIMITS.maxFilesPerWorkspace),
+  /** The file-tree CRDT state. */
+  tree: fileTreeStateSchema,
+  /** Peers currently attached to this workspace, keyed by their clientId. */
+  peers: z.record(z.string(), awarenessStateV2Schema),
+});
+
+export const fileSnapshotMessageSchema = z.object({
+  t: z.literal('file.snapshot'),
+  fileId,
+  /**
+   * A binary snapshot in the format chosen at encode time (ADR-0010). Base64-encoded
+   * for the JSON wire; the client decodes with `decodeAnyState`.
+   */
+  snapshot: z.string(),
+});
+
+export const serverFileUpdateMessageSchema = z.object({
+  t: z.literal('file.update'),
+  fileId,
+  from: clientId,
+  update: updateSchema,
+});
+
+export const serverTreeUpdateMessageSchema = z.object({
+  t: z.literal('tree.update'),
+  from: clientId,
+  ops: z.array(fileTreeOpSchema).min(1).max(LIMITS.maxTreeOpsPerMessage),
+});
+
+export const fileAckMessageSchema = z.object({
+  t: z.literal('file.ack'),
+  fileId,
+  mid: z.number().int().min(0),
+});
+
+export const treeAckMessageSchema = z.object({
+  t: z.literal('tree.ack'),
+  mid: z.number().int().min(0),
+});
+
+export const serverAwarenessV2MessageSchema = z.object({
+  t: z.literal('awareness'),
+  from: clientId,
+  state: awarenessStateV2Schema,
+});
+
+export const awarenessGoneMessageSchema = z.object({
+  t: z.literal('awareness.gone'),
+  from: clientId,
+});
+
+export const serverMessageV2Schema = z.discriminatedUnion('t', [
+  workspaceSyncMessageSchema,
+  fileSnapshotMessageSchema,
+  serverFileUpdateMessageSchema,
+  serverTreeUpdateMessageSchema,
+  fileAckMessageSchema,
+  treeAckMessageSchema,
+  serverAwarenessV2MessageSchema,
+  awarenessGoneMessageSchema,
+  errorMessageSchema,
+  pongMessageSchema,
+]);
+
 // -------------------------------------------------------------------- inferred types
 
 export type Role = z.infer<typeof roleSchema>;
@@ -190,3 +427,26 @@ export type ServerUpdateMessage = z.infer<typeof serverUpdateMessageSchema>;
 export type AckMessage = z.infer<typeof ackMessageSchema>;
 export type ErrorMessage = z.infer<typeof errorMessageSchema>;
 export type ServerMessage = z.infer<typeof serverMessageSchema>;
+
+// v2 inferred types (ADR-0017)
+export type FileId = z.infer<typeof fileId>;
+export type FileTreeOp = z.infer<typeof fileTreeOpSchema>;
+export type FileSummary = z.infer<typeof fileSummarySchema>;
+export type FileTreeState = z.infer<typeof fileTreeStateSchema>;
+export type AwarenessStateV2 = z.infer<typeof awarenessStateV2Schema>;
+export type WorkspaceJoinMessage = z.infer<typeof workspaceJoinMessageSchema>;
+export type FileOpenMessage = z.infer<typeof fileOpenMessageSchema>;
+export type FileCloseMessage = z.infer<typeof fileCloseMessageSchema>;
+export type ClientFileUpdateMessage = z.infer<typeof clientFileUpdateMessageSchema>;
+export type ClientTreeUpdateMessage = z.infer<typeof clientTreeUpdateMessageSchema>;
+export type ClientAwarenessV2Message = z.infer<typeof clientAwarenessV2MessageSchema>;
+export type ClientMessageV2 = z.infer<typeof clientMessageV2Schema>;
+export type WorkspaceSyncMessage = z.infer<typeof workspaceSyncMessageSchema>;
+export type FileSnapshotMessage = z.infer<typeof fileSnapshotMessageSchema>;
+export type ServerFileUpdateMessage = z.infer<typeof serverFileUpdateMessageSchema>;
+export type ServerTreeUpdateMessage = z.infer<typeof serverTreeUpdateMessageSchema>;
+export type FileAckMessage = z.infer<typeof fileAckMessageSchema>;
+export type TreeAckMessage = z.infer<typeof treeAckMessageSchema>;
+export type ServerAwarenessV2Message = z.infer<typeof serverAwarenessV2MessageSchema>;
+export type AwarenessGoneMessage = z.infer<typeof awarenessGoneMessageSchema>;
+export type ServerMessageV2 = z.infer<typeof serverMessageV2Schema>;

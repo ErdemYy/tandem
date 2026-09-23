@@ -39,6 +39,23 @@ export const LIMITS = {
   maxVersionVectorSize: 1024,
   /** Maximum length of a display name in an awareness message. */
   maxUserNameLength: 64,
+  /**
+   * Maximum number of files in one workspace (visible + tombstoned).
+   *
+   * A workspace CRDT grows one record per file ever created, including deleted ones,
+   * because a tombstone is monotonic (ADR-0016). Ten thousand caps that per-workspace
+   * memory footprint at a few megabytes on the server and stays well above what any
+   * real project needs.
+   */
+  maxFilesPerWorkspace: 10_000,
+  /** Maximum length of a file path. Enforced on rename and create. */
+  maxFilePathLength: 512,
+  /** Maximum length of a language identifier (e.g. 'typescript'). */
+  maxLanguageLength: 64,
+  /** Maximum number of file-tree operations in one `tree.update` message. */
+  maxTreeOpsPerMessage: 128,
+  /** Maximum number of files a client may report as `openFileIds` on join. */
+  maxOpenFilesPerJoin: 64,
 } as const;
 
 /** Error codes the server can send before closing a connection. */
@@ -66,6 +83,17 @@ export const ERROR_CODES = {
    * re-applies the difference between its text and the server's as a new edit.
    */
   staleReplica: 'stale_replica',
+  /** The workspace named in `workspace.join` does not exist, or the caller cannot see it. */
+  workspaceNotFound: 'workspace_not_found',
+  /** `file.open`, `file.update` or `tree.update` names an unknown or deleted file. */
+  fileNotFound: 'file_not_found',
+  /**
+   * A `tree.update` create used a `fileId` that already exists in this workspace.
+   *
+   * Ids are 128-bit random per ADR-0016, so this should never happen honestly; the
+   * error is here as a safety net rather than a normal failure mode.
+   */
+  fileCollision: 'file_collision',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
