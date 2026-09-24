@@ -2028,3 +2028,434 @@ kbd {
     justify-content: flex-end;
   }
 }
+
+/* -------------------------------------------------------------- IDE shell (Tur 5)
+ *
+ * The workspace page is a two-column, three-row grid: a top bar, an explorer + editor
+ * pair, and a status bar. The editor column stacks its own tabs on top. Everything is
+ * theme-token driven so a colour flip flows through.
+ */
+.workspace-page {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100vh;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.ws-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.ws-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ws-topbar-title {
+  font-weight: 600;
+  color: var(--fg-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-body {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  min-height: 0;
+}
+
+/* Explorer */
+.ws-explorer {
+  border-right: 1px solid var(--border);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ws-explorer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
+  z-index: 1;
+}
+
+.ws-explorer-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.ws-explorer-new {
+  padding: 2px 6px;
+}
+
+.ws-explorer-search {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ws-explorer-search input {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.ws-explorer-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+}
+
+.ws-explorer-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  min-height: 24px;
+}
+
+.ws-explorer-row:hover {
+  background: var(--accent-soft);
+}
+
+.ws-explorer-row-active {
+  background: var(--accent-soft);
+}
+
+.ws-explorer-row-editing {
+  padding: 4px 6px;
+}
+
+.ws-explorer-open {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  background: none;
+  border: none;
+  color: var(--fg);
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.ws-explorer-path {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-file-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  flex: none;
+}
+
+.ws-explorer-actions {
+  display: none;
+  gap: 2px;
+}
+
+.ws-explorer-row:hover .ws-explorer-actions,
+.ws-explorer-row-active .ws-explorer-actions {
+  display: flex;
+}
+
+.ws-explorer-input {
+  flex: 1 1 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.ws-explorer-empty {
+  padding: 12px 12px 6px;
+  font-size: 12px;
+}
+
+/* Editor column */
+.ws-editor-column {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.ws-tabbar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  overflow-x: auto;
+}
+
+.ws-tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  padding-right: 4px;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  min-height: 30px;
+  cursor: pointer;
+  max-width: 220px;
+}
+
+.ws-tab-active {
+  background: var(--bg);
+}
+
+.ws-tab-label {
+  background: none;
+  border: none;
+  color: var(--fg);
+  font-size: 12px;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ws-tab-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-tab-dir {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-tab-close {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 6px;
+  font-size: 14px;
+  border-radius: 3px;
+}
+
+.ws-tab-close:hover {
+  background: var(--border);
+  color: var(--fg-strong);
+}
+
+.ws-tab-missing .ws-tab-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.ws-editor {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ws-editor .cm-editor {
+  height: 100%;
+}
+
+.ws-editor-empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  padding: 24px;
+  font-size: 13px;
+}
+
+/* Status bar */
+.ws-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 11px;
+  color: var(--muted);
+  min-height: 22px;
+}
+
+.ws-statusbar-left,
+.ws-statusbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ws-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 8px;
+}
+
+.ws-status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ws-status-connecting {
+  color: var(--warn);
+}
+.ws-status-synced {
+  color: var(--ok);
+}
+.ws-status-offline {
+  color: var(--off);
+}
+
+.ws-status-role,
+.ws-status-save,
+.ws-status-peers {
+  padding: 1px 6px;
+}
+
+.ws-status-path {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 60vw;
+}
+
+/* Command palette */
+.ws-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: grid;
+  place-items: start center;
+  padding-top: 14vh;
+  z-index: 100;
+}
+
+.ws-palette {
+  width: min(600px, 90vw);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 60vh;
+}
+
+.ws-palette-input {
+  padding: 12px 14px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  font-size: 15px;
+  outline: none;
+}
+
+.ws-palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+}
+
+.ws-palette-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.ws-palette-item-active {
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+
+.ws-palette-hint {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ws-palette-empty {
+  padding: 12px 14px;
+  font-size: 12px;
+}
+
+.dashboard-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .ws-body {
+    grid-template-columns: 1fr;
+  }
+  .ws-explorer {
+    max-height: 40vh;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+}

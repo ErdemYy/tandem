@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { api, type DocumentSummary, type Me } from '../api/client.js';
+import { api, type DocumentSummary, type Me, type WorkspaceSummary } from '../api/client.js';
 import { navigate } from '../routing.js';
 import { ThemeToggle } from '../theme/theme.js';
 
@@ -40,6 +40,7 @@ export function DocumentListPage({
   onSignedOut: () => void;
 }): React.ReactElement {
   const [documents, setDocuments] = useState<DocumentSummary[] | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
 
@@ -48,6 +49,13 @@ export function DocumentListPage({
       setDocuments(await api.listDocuments());
     } catch {
       setError('could not load your documents');
+    }
+    try {
+      setWorkspaces(await api.listWorkspaces());
+    } catch {
+      // The workspaces list is a nice-to-have on this page; failing quietly here
+      // is better than blocking the documents section on it.
+      setWorkspaces([]);
     }
   }, []);
 
@@ -58,6 +66,11 @@ export function DocumentListPage({
   async function create(): Promise<void> {
     const created = await api.createDocument();
     navigate({ name: 'document', id: created.id });
+  }
+
+  async function createWorkspace(): Promise<void> {
+    const created = await api.createWorkspace();
+    navigate({ name: 'workspace', id: created.id, fileId: null });
   }
 
   const filtered = useMemo(() => {
@@ -120,36 +133,57 @@ export function DocumentListPage({
             </h1>
             <p>Everything you have created or been shared on.</p>
           </div>
-          <button
-            type="button"
-            className="primary-cta"
-            data-testid="new-document"
-            onClick={() => {
-              void create();
-            }}
-          >
-            <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
-              <line
-                x1="10"
-                y1="4"
-                x2="10"
-                y2="16"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-              <line
-                x1="4"
-                y1="10"
-                x2="16"
-                y2="10"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-            </svg>
-            New document
-          </button>
+          <div className="dashboard-hero-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              data-testid="new-workspace"
+              onClick={() => {
+                void createWorkspace();
+              }}
+            >
+              <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+                <path
+                  d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h5A1.5 1.5 0 0 1 17 8.5v6A1.5 1.5 0 0 1 15.5 16h-11A1.5 1.5 0 0 1 3 14.5v-8z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              New workspace
+            </button>
+            <button
+              type="button"
+              className="primary-cta"
+              data-testid="new-document"
+              onClick={() => {
+                void create();
+              }}
+            >
+              <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
+                <line
+                  x1="10"
+                  y1="4"
+                  x2="10"
+                  y2="16"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+                <line
+                  x1="4"
+                  y1="10"
+                  x2="16"
+                  y2="10"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+              New document
+            </button>
+          </div>
         </section>
 
         {error !== null && <p className="error">{error}</p>}
@@ -200,8 +234,65 @@ export function DocumentListPage({
           filtered.length === 0 &&
           documents !== null &&
           documents.length > 0 && <p className="muted">No documents match “{query}”.</p>}
+
+        {workspaces !== null && workspaces.length > 0 && (
+          <WorkspaceSection workspaces={workspaces} />
+        )}
       </div>
     </main>
+  );
+}
+
+function WorkspaceSection({
+  workspaces,
+}: {
+  workspaces: readonly WorkspaceSummary[];
+}): React.ReactElement {
+  const sorted = [...workspaces].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  );
+  return (
+    <section className="doc-section" data-testid="workspaces-section">
+      <div className="doc-section-head">
+        <h2>Workspaces</h2>
+        <span className="doc-section-count">{workspaces.length}</span>
+      </div>
+      <ul className="dashboard-grid">
+        {sorted.map((workspace) => (
+          <li key={workspace.id}>
+            <a
+              className="doc-card"
+              href={`/w/${workspace.id}`}
+              data-testid={`workspace-card-${workspace.id}`}
+              onClick={(event) => {
+                event.preventDefault();
+                navigate({ name: 'workspace', id: workspace.id, fileId: null });
+              }}
+            >
+              <div className="doc-card-body">
+                <div className="doc-card-icon" aria-hidden>
+                  <svg viewBox="0 0 24 24" width="18" height="18">
+                    <path
+                      d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+                <span className="doc-title">{workspace.title || 'Untitled workspace'}</span>
+              </div>
+              <div className="doc-meta">
+                <span className={`role-badge role-${workspace.role}`}>{workspace.role}</span>
+                <span className="doc-meta-owner">{workspace.ownerName}</span>
+                <span className="doc-meta-time">{relativeTime(workspace.updatedAt)}</span>
+              </div>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

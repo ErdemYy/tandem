@@ -292,6 +292,21 @@ export class Workspace {
   // -------------------------------------------------------------- content
 
   /**
+   * Forward an already-applied local update over the wire and schedule a
+   * persist.
+   *
+   * The CodeMirror binding does the doc mutation itself (via `applyChangeSet`)
+   * and yields the resulting `Update` on `onLocalUpdate` — by the time we hear
+   * about it the doc already has the edit, so we only owe the wire and disk.
+   * Callers that go through `insert`/`delete` do not use this; it exists for
+   * the editor path where the doc side of the loop has already happened.
+   */
+  sendLocalUpdate(fileId: string, update: Update): void {
+    this.#client.sendFileUpdate(fileId, update);
+    this.#scheduleFilePersist(fileId);
+  }
+
+  /**
    * Inserts `text` at `index` in the given file, sends the update, schedules a
    * persist. `throws` when the file is not open — a caller can check with
    * `docFor` first, but the assumption is the editor has just called this on

@@ -4,6 +4,7 @@ import { api, type Me } from './api/client.js';
 import { DocumentListPage } from './pages/DocumentListPage.js';
 import { EditorPage } from './pages/EditorPage.js';
 import { LoginPage } from './pages/LoginPage.js';
+import { WorkspacePage } from './pages/WorkspacePage.js';
 import { navigate, parseRoute, type Route } from './routing.js';
 import { ThemeProvider } from './theme/theme.js';
 
@@ -48,15 +49,28 @@ function AppInner(): React.ReactElement {
 
   // Redeeming a share link is a side effect of visiting its URL, once signed in.
   useEffect(() => {
-    if (me === null || route.name !== 'join') return;
-    void api
-      .acceptShareLink(route.token)
-      .then((accepted) => {
-        navigate({ name: 'document', id: accepted.documentId });
-      })
-      .catch(() => {
-        navigate({ name: 'list' });
-      });
+    if (me === null) return;
+    if (route.name === 'join') {
+      void api
+        .acceptShareLink(route.token)
+        .then((accepted) => {
+          navigate({ name: 'document', id: accepted.documentId });
+        })
+        .catch(() => {
+          navigate({ name: 'list' });
+        });
+      return;
+    }
+    if (route.name === 'join-workspace') {
+      void api
+        .acceptWorkspaceShareLink(route.token)
+        .then((accepted) => {
+          navigate({ name: 'workspace', id: accepted.workspaceId, fileId: null });
+        })
+        .catch(() => {
+          navigate({ name: 'list' });
+        });
+    }
   }, [me, route]);
 
   if (!checked) {
@@ -72,10 +86,13 @@ function AppInner(): React.ReactElement {
   switch (route.name) {
     case 'document':
       return <EditorPage docId={route.id} me={me} />;
+    case 'workspace':
+      return <WorkspacePage workspaceId={route.id} initialFileId={route.fileId} me={me} />;
     case 'join':
+    case 'join-workspace':
       return (
         <main className="centred">
-          <p className="muted">Opening the shared document…</p>
+          <p className="muted">Opening the shared link…</p>
         </main>
       );
     case 'list':

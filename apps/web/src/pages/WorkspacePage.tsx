@@ -1,0 +1,478 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import type { FileSummary } from '@tandem/crdt';
+import type { AwarenessStateV2, Role } from '@tandem/protocol';
+
+import { api, type Me } from '../api/client.js';
+import { acquireReplicaLease, type ReplicaLease } from '../offline/replica-lease.js';
+import { indexedDbStore } from '../offline/store.js';
+import { navigate, replaceUrl } from '../routing.js';
+import { ThemeToggle } from '../theme/theme.js';
+import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
+import { Explorer } from '../workspaces/Explorer.js';
+import { StatusBar } from '../workspaces/StatusBar.js';
+import { TabBar } from '../workspaces/TabBar.js';
+import { WorkspaceEditor, type WorkspaceEditorHandle } from '../workspaces/WorkspaceEditor.js';
+import type { ConnectionStatus } from '../workspaces/client.js';
+import { languageFromPath } from '../workspaces/paths.js';
+import { Workspace } from '../workspaces/workspace.js';
+
+/**
+ * The IDE shell (ADR-0017).
+ *
+ * Owns the client-side `Workspace` for the length of the visit, wires its callbacks
+ * to React state, and lays out Explorer + TabBar + Editor + StatusBar. The command
+ * palette is opened with Cmd/Ctrl+K and works off the same state — every command it
+ * lists is a real handler on this page.
+ */
+
+function websocketUrl(): string {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${location.host}/ws2`;
+}
+
+/** Presence expires on the server after thirty seconds; keep it alive. */
+const HEARTBEAT_MS = 10_000;
+
+export interface WorkspacePageProps {
+  readonly workspaceId: string;
+  readonly initialFileId: string | null;
+  readonly me: Me;
+}
+
+export function WorkspacePage({
+  workspaceId,
+  initialFileId,
+  me,
+}: WorkspacePageProps): React.ReactElement {
+  const [title, setTitle] = useState<string>('');
+  const [files, setFiles] = useState<readonly FileSummary[]>([]);
+  const [openFileIds, setOpenFileIds] = useState<readonly string[]>(() =>
+    initialFileId === null ? [] : [initialFileId],
+  );
+  const [activeFileId, setActiveFileId] = useState<string | null>(initialFileId);
+  const [snapshotKeys, setSnapshotKeys] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [status, setStatus] = useState<ConnectionStatus>('connecting');
+  const [role, setRole] = useState<Role | null>(null);
+  const [peers, setPeers] = useState<ReadonlyMap<string, AwarenessStateV2>>(() => new Map());
+  const [pending, setPending] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  const workspaceRef = useRef<Workspace | null>(null);
+  const editorRef = useRef<WorkspaceEditorHandle | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .getWorkspace(workspaceId)
+      .then((workspace) => {
+        if (cancelled) return;
+        setTitle(workspace.title);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setError('could not open this workspace');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId]);
+
+  // -------------------------------------------------------------- workspace lifecycle
+  useEffect(() => {
+    let disposed = false;
+    let workspace: Workspace | null = null;
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+    let lease: ReplicaLease | null = null;
+    const store = indexedDbStore();
+    const listeners: (() => void)[] = [];
+
+    void acquireReplicaLease(me.id, workspaceId)
+      .then((acquired) => {
+        if (disposed) {
+          void acquired.release();
+          return;
+        }
+        lease = acquired;
+        workspace = new Workspace({
+          url: websocketUrl(),
+          workspaceId,
+          clientId: acquired.clientId,
+          getTicket: async () => (await api.wsTicketWorkspace(workspaceId)).ticket,
+          persistence: store,
+          onStatus: (next) => {
+            setStatus(next);
+          },
+          onRole: (granted) => {
+            setRole(granted);
+          },
+          onError: (code, message) => {
+            setError(`${code}: ${message}`);
+          },
+          onStale: () => {
+            // A too-far-behind replica in a workspace is a rare event and the
+            // recovery story is not yet as thorough as v1 documents. For now: tell
+            // the user, drop the persisted state, and reload the page — a clean
+            // replica id gets minted on the next mount.
+            setError('This copy was too far behind; please reload.');
+          },
+          onTreeChange: () => {
+            if (workspace === null) return;
+            setFiles(workspace.files());
+          },
+          onFileChange: (fileId, patches) => {
+            if (patches.length === 0) {
+              // A fresh snapshot: bump the key so the editor rebuilds if this is
+              // the active file, and clear any patch buffer for it.
+              setSnapshotKeys((current) => {
+                const next = new Map(current);
+                next.set(fileId, (next.get(fileId) ?? 0) + 1);
+                return next;
+              });
+              return;
+            }
+            // Otherwise: an incremental change. Only the visible editor needs the
+            // patches — for files open in other tabs (not on screen), the doc has
+            // already mutated in place, and when the user switches back the editor
+            // will read the current text on mount.
+            if (fileId === activeFileIdRef.current) {
+              editorRef.current?.applyPatches(patches);
+            }
+          },
+          onPeersChange: (nextPeers) => {
+            setPeers(new Map(nextPeers));
+          },
+          onPending: setPending,
+        });
+        workspaceRef.current = workspace;
+        workspace.connect();
+        heartbeat = setInterval(() => {
+          workspace?.heartbeat();
+        }, HEARTBEAT_MS);
+
+        // If the URL came in with a fileId, open it right away — the server will
+        // send its snapshot in the workspace.sync's peers pass, and if not, on
+        // the follow-up file.open we issue.
+        if (initialFileId !== null) workspace.openFile(initialFileId);
+
+        // A closing tab flushes best-effort. The workspace's own persistence hooks
+        // do the sync journal write.
+        const onPagehide = (): void => {
+          void workspace?.close();
+        };
+        addEventListener('pagehide', onPagehide);
+        listeners.push(() => {
+          removeEventListener('pagehide', onPagehide);
+        });
+      })
+      .catch(() => {
+        if (!disposed) setError('could not connect to this workspace');
+      });
+
+    return () => {
+      disposed = true;
+      for (const remove of listeners) remove();
+      if (heartbeat !== null) clearInterval(heartbeat);
+      void workspace?.close();
+      workspaceRef.current = null;
+      store.close();
+      void lease?.release();
+    };
+    // Rebuild on workspaceId change; `initialFileId` is intentionally not a dep so
+    // navigating within the workspace does not tear down the socket.
+  }, [workspaceId, me.id]);
+
+  // Keep a ref so the workspace's onFileChange callback (captured on construct)
+  // can read the current active file without re-binding.
+  const activeFileIdRef = useRef<string | null>(initialFileId);
+  useEffect(() => {
+    activeFileIdRef.current = activeFileId;
+  }, [activeFileId]);
+
+  // Deep-link updates: reflect activeFileId back into the URL so the page can be
+  // reloaded or shared.
+  useEffect(() => {
+    replaceUrl({ name: 'workspace', id: workspaceId, fileId: activeFileId });
+  }, [workspaceId, activeFileId]);
+
+  // Cmd/Ctrl+K opens the palette. Also ? to open shortcuts is not there yet — the
+  // shell is intentionally sparse for now.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const isPalette =
+        (event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey);
+      if (!isPalette) return;
+      event.preventDefault();
+      setPaletteOpen((open) => !open);
+    };
+    addEventListener('keydown', onKey);
+    return () => {
+      removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  // -------------------------------------------------------------- handlers
+  const openFile = useCallback((fileId: string) => {
+    const workspace = workspaceRef.current;
+    if (workspace === null) return;
+    if (!workspace.isOpen(fileId)) workspace.openFile(fileId);
+    setOpenFileIds((current) => (current.includes(fileId) ? current : [...current, fileId]));
+    setActiveFileId(fileId);
+    // Focus the editor on next tick, once it has mounted with the new file.
+    queueMicrotask(() => editorRef.current?.focus());
+  }, []);
+
+  const closeFile = useCallback(
+    (fileId: string) => {
+      const workspace = workspaceRef.current;
+      if (workspace === null) return;
+      workspace.closeFile(fileId);
+      setSnapshotKeys((current) => {
+        if (!current.has(fileId)) return current;
+        const next = new Map(current);
+        next.delete(fileId);
+        return next;
+      });
+      setOpenFileIds((current) => {
+        const next = current.filter((id) => id !== fileId);
+        if (fileId === activeFileId) {
+          // Focus the neighbour on the same side we were reading — feels less like
+          // a shuffle. Prefer the next tab, otherwise the previous.
+          const idx = current.indexOf(fileId);
+          const candidate = next[idx] ?? next[idx - 1] ?? null;
+          setActiveFileId(candidate);
+        }
+        return next;
+      });
+    },
+    [activeFileId],
+  );
+
+  const createFile = useCallback((path: string) => {
+    const workspace = workspaceRef.current;
+    if (workspace === null) return;
+    const id = crypto.randomUUID();
+    workspace.createFile(id, path, languageFromPath(path));
+    // Open it too, so the caller doesn't have to.
+    workspace.openFile(id);
+    setOpenFileIds((current) => (current.includes(id) ? current : [...current, id]));
+    setActiveFileId(id);
+  }, []);
+
+  const renameFile = useCallback((fileId: string, path: string) => {
+    const workspace = workspaceRef.current;
+    if (workspace === null) return;
+    workspace.renameFile(fileId, path);
+    workspace.setLanguage(fileId, languageFromPath(path));
+  }, []);
+
+  const deleteFile = useCallback(
+    (fileId: string) => {
+      const workspace = workspaceRef.current;
+      if (workspace === null) return;
+      workspace.deleteFile(fileId);
+      // Local delete also closes any open handle inside Workspace; mirror that in
+      // this page's state so the tab disappears too.
+      closeFile(fileId);
+    },
+    [closeFile],
+  );
+
+  // -------------------------------------------------------------- command palette
+  const commands = useMemo<Command[]>(() => {
+    const out: Command[] = [];
+    const canEdit = role !== null && role !== 'viewer';
+
+    if (canEdit) {
+      out.push({
+        id: 'file.new',
+        label: 'New file…',
+        hint: 'Add a new file to this workspace',
+        run: () => {
+          const path = prompt('Path for the new file (e.g. /src/index.ts)');
+          if (path === null) return;
+          createFile(path);
+        },
+      });
+    }
+
+    if (activeFileId !== null) {
+      const active = files.find((file) => file.id === activeFileId);
+      const label = active?.path ?? '(deleted)';
+      out.push({
+        id: 'file.close.active',
+        label: `Close ${label}`,
+        hint: 'Close the current file',
+        run: () => {
+          closeFile(activeFileId);
+        },
+      });
+      if (canEdit && active !== undefined) {
+        out.push({
+          id: 'file.delete.active',
+          label: `Delete ${label}`,
+          hint: 'Delete the current file for everyone',
+          run: () => {
+            if (confirm(`Delete ${label}?`)) deleteFile(activeFileId);
+          },
+        });
+      }
+    }
+
+    for (const file of files) {
+      if (file.id === activeFileId) continue;
+      out.push({
+        id: `file.open.${file.id}`,
+        label: `Open ${file.path}`,
+        hint: 'Switch to this file',
+        run: () => {
+          openFile(file.id);
+        },
+      });
+    }
+
+    out.push({
+      id: 'workspace.back',
+      label: 'Back to workspaces',
+      hint: 'Leave this workspace',
+      run: () => {
+        navigate({ name: 'list' });
+      },
+    });
+
+    return out;
+  }, [files, activeFileId, role, createFile, closeFile, deleteFile, openFile]);
+
+  // -------------------------------------------------------------- render
+  const canEdit = role !== null && role !== 'viewer';
+  const activeFile = activeFileId === null ? null : files.find((f) => f.id === activeFileId);
+  const peerCount = Math.max(
+    0,
+    peers.size - (peers.has(workspaceRef.current?.clientId ?? '') ? 1 : 0),
+  );
+  const activeSnapshotKey = activeFileId === null ? 0 : (snapshotKeys.get(activeFileId) ?? 0);
+  const activeHasDoc =
+    activeFileId !== null && (workspaceRef.current?.docFor(activeFileId) ?? null) !== null;
+
+  return (
+    <div className="workspace-page">
+      <header className="ws-topbar">
+        <div className="ws-topbar-left">
+          <button
+            type="button"
+            className="icon-btn ghost back-btn"
+            aria-label="Back to workspaces"
+            title="Back to workspaces"
+            onClick={() => {
+              navigate({ name: 'list' });
+            }}
+          >
+            <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
+              <path
+                d="M12 4l-6 6 6 6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+          <span className="ws-topbar-title" data-testid="workspace-title">
+            {title || 'Workspace'}
+          </span>
+        </div>
+        <div className="ws-topbar-right">
+          <button
+            type="button"
+            className="icon-btn"
+            title="Command palette (⌘K / Ctrl+K)"
+            data-testid="open-palette"
+            onClick={() => {
+              setPaletteOpen(true);
+            }}
+          >
+            <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+              <rect
+                x="3.5"
+                y="4.5"
+                width="13"
+                height="11"
+                rx="1.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              />
+              <path d="M6 10h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+            Commands
+          </button>
+          <ThemeToggle />
+        </div>
+      </header>
+
+      {error !== null && (
+        <p className="error banner" role="alert" data-testid="workspace-error">
+          {error}
+        </p>
+      )}
+
+      <div className="ws-body">
+        <Explorer
+          files={files}
+          activeFileId={activeFileId}
+          canEdit={canEdit}
+          onOpen={openFile}
+          onCreate={createFile}
+          onRename={renameFile}
+          onDelete={deleteFile}
+        />
+
+        <section className="ws-editor-column">
+          <TabBar
+            openFileIds={openFileIds}
+            files={files}
+            activeFileId={activeFileId}
+            onSelect={openFile}
+            onClose={closeFile}
+          />
+          {activeFileId !== null && activeHasDoc && workspaceRef.current !== null ? (
+            <WorkspaceEditor
+              ref={editorRef}
+              workspace={workspaceRef.current}
+              fileId={activeFileId}
+              snapshotKey={activeSnapshotKey}
+              language={activeFile?.language ?? null}
+              canEdit={canEdit}
+              me={me}
+              peers={peers}
+            />
+          ) : (
+            <div className="ws-editor-empty" data-testid="editor-empty">
+              {activeFileId === null
+                ? 'Pick a file from the sidebar or press ⌘K / Ctrl+K.'
+                : 'Loading file…'}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <StatusBar
+        status={status}
+        role={role}
+        peerCount={peerCount}
+        pending={pending}
+        activePath={activeFile?.path ?? null}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        commands={commands}
+        onClose={() => {
+          setPaletteOpen(false);
+        }}
+      />
+    </div>
+  );
+}

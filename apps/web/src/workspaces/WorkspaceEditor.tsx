@@ -1,0 +1,175 @@
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { markdown } from '@codemirror/lang-markdown';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+
+import type { Patch, SequenceDoc } from '@tandem/crdt';
+import type { AwarenessStateV2 } from '@tandem/protocol';
+
+import type { Me } from '../api/client.js';
+import { applyRemotePatches, collab, setEditable } from '../editor/collab.js';
+import {
+  colorFor,
+  refsToSelection,
+  selectionToRefs,
+  type PeerCursor,
+} from '../presence/anchors.js';
+import { peerCursors, showPeerCursors } from '../presence/cursors.js';
+import type { Workspace } from './workspace.js';
+
+/**
+ * CodeMirror mount for one file inside a workspace.
+ *
+ * Bound to the `SequenceDoc` the workspace holds for `fileId`, not a copy of it — so
+ * remote patches the parent hands us can be applied through `EditorView.dispatch`
+ * with a "remote" annotation, and the change loop stays closed.
+ *
+ * The parent subscribes to the workspace's `onFileChange` once; when patches arrive
+ * for this file it calls `applyPatches` through the imperative handle. When a fresh
+ * `file.snapshot` lands (empty patch list from the workspace), the parent bumps
+ * `snapshotKey`, which tears the view down and rebuilds it from the new doc.
+ */
+
+export interface WorkspaceEditorProps {
+  readonly workspace: Workspace;
+  readonly fileId: string;
+  /** Bumped whenever a new snapshot for `fileId` replaced the doc in the workspace. */
+  readonly snapshotKey: number;
+  readonly language: string | null;
+  readonly canEdit: boolean;
+  readonly me: Me;
+  readonly peers: ReadonlyMap<string, AwarenessStateV2>;
+}
+
+export interface WorkspaceEditorHandle {
+  /** Apply already-arrived remote patches to the visible text. */
+  applyPatches(patches: readonly Patch[]): void;
+  /** Focus the editor — used after a tab click or command-palette selection. */
+  focus(): void;
+}
+
+const languageCompartment = new Compartment();
+
+export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditorProps>(
+  function WorkspaceEditor(
+    { workspace, fileId, snapshotKey, language, canEdit, me, peers },
+    ref,
+  ): React.ReactElement {
+    const host = useRef<HTMLDivElement>(null);
+    const viewRef = useRef<EditorView | null>(null);
+    const docRef = useRef<SequenceDoc | null>(null);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        applyPatches: (patches) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          applyRemotePatches(view, patches);
+        },
+        focus: () => {
+          viewRef.current?.focus();
+        },
+      }),
+      [],
+    );
+
+    useEffect(() => {
+      const container = host.current;
+      if (container === null) return;
+      const doc = workspace.docFor(fileId);
+      if (doc === null) return;
+
+      const view = new EditorView({
+        parent: container,
+        state: EditorState.create({
+          doc: doc.toString(),
+          extensions: [
+            lineNumbers(),
+            placeholder('Empty file — start typing.'),
+            EditorView.contentAttributes.of({ 'aria-label': 'File contents' }),
+            history(),
+            keymap.of([...defaultKeymap, ...historyKeymap]),
+            languageCompartment.of(languageExtension(language)),
+            EditorView.lineWrapping,
+            peerCursors(),
+            collab({
+              doc,
+              onLocalUpdate: (update) => {
+                workspace.sendLocalUpdate(fileId, update);
+              },
+              onSelection: (selection) => {
+                workspace.sendAwareness({
+                  user: { name: me.displayName, color: colorFor(me.id) },
+                  fileId,
+                  cursor: selectionToRefs(doc, selection),
+                });
+              },
+            }),
+          ],
+        }),
+      });
+      viewRef.current = view;
+      docRef.current = doc;
+      setEditable(view, canEdit);
+
+      return () => {
+        view.destroy();
+        viewRef.current = null;
+        docRef.current = null;
+        // Peers see us step away from this file. `null` clears the cursor without
+        // leaving the workspace.
+        workspace.sendAwareness(null);
+      };
+      // snapshotKey remounts on a fresh snapshot; fileId on file switch.
+    }, [workspace, fileId, snapshotKey, me.displayName, me.id, language, canEdit]);
+
+    // Draw peer cursors when the peers set changes. Peers looking at a different file
+    // are filtered out so their cursors never appear in the wrong buffer.
+    useEffect(() => {
+      const view = viewRef.current;
+      const doc = docRef.current;
+      if (view === null || doc === null) return;
+
+      const cursors: PeerCursor[] = [];
+      for (const [clientId, state] of peers) {
+        if (clientId === workspace.clientId) continue;
+        if (state.fileId !== fileId) continue;
+        const selection = refsToSelection(doc, state.cursor);
+        if (selection === null) continue;
+        cursors.push({
+          clientId,
+          name: state.user.name,
+          color: state.user.color,
+          selection,
+        });
+      }
+      cursors.sort((a, b) => (a.clientId < b.clientId ? -1 : 1));
+      showPeerCursors(view, cursors);
+    }, [peers, fileId, snapshotKey, workspace]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (view === null) return;
+      setEditable(view, canEdit);
+    }, [canEdit]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (view === null) return;
+      view.dispatch({
+        effects: languageCompartment.reconfigure(languageExtension(language)),
+      });
+    }, [language]);
+
+    return <div ref={host} className="ws-editor" data-testid="ws-editor" />;
+  },
+);
+
+function languageExtension(language: string | null): Extension {
+  // Only markdown is bundled today — other identifiers fall back to plain text so we
+  // do not pull a syntax pack per file until the language switcher lands.
+  if (language === 'markdown' || language === 'md') return markdown();
+  return [];
+}
