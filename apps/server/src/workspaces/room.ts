@@ -204,6 +204,19 @@ export class WorkspaceRoom {
   }
 
   /**
+   * The live `SequenceDoc` for a loaded file, or `null` if nothing in the room
+   * has opened it yet.
+   *
+   * Read-only: the doc is what the room writes ops into, so a caller who wants
+   * text or a version vector should read those out without mutating it. Used by
+   * `buildApp.currentFiles` to take a workspace-version snapshot from the room
+   * when possible, and by anti-entropy tooling for the same reason.
+   */
+  docFor(fileId: string): SequenceDoc | null {
+    return this.#files.get(fileId)?.doc ?? null;
+  }
+
+  /**
    * The workspace snapshot the client asks for at join time.
    *
    * Includes every file the workspace has (tombstones filtered), the flat tree

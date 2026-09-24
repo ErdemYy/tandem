@@ -6,6 +6,12 @@ import { loadConfig } from './config.js';
 import { createDb, runMigrations } from './db/index.js';
 import { createLogger } from './observability/logger.js';
 import { MemoryTicketStore, RedisTicketStore, type TicketStore } from './ws/tickets.js';
+import { nullWorkspaceBus, redisWorkspaceBus, type WorkspaceBus } from './workspaces/bus.js';
+import {
+  MemoryWorkspaceTicketStore,
+  RedisWorkspaceTicketStore,
+  type WorkspaceTicketStore,
+} from './workspaces/tickets.js';
 
 const config = loadConfig();
 const logger = createLogger(config.instanceId);
@@ -22,12 +28,20 @@ if (process.env.MIGRATE_ON_START !== 'false') {
 
 let bus: ClusterBus = nullBus();
 let tickets: TicketStore = new MemoryTicketStore();
+let workspaceBus: WorkspaceBus = nullWorkspaceBus();
+let workspaceTickets: WorkspaceTicketStore = new MemoryWorkspaceTicketStore();
 
 if (config.redisUrl !== null) {
   bus = redisBus({
     url: config.redisUrl,
     onError: (error) => {
       logger.error({ err: error }, 'cluster bus error');
+    },
+  });
+  workspaceBus = redisWorkspaceBus({
+    url: config.redisUrl,
+    onError: (error) => {
+      logger.error({ err: error }, 'workspace cluster bus error');
     },
   });
   const ticketRedis = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
@@ -42,6 +56,18 @@ if (config.redisUrl !== null) {
       logger.error({ err: error }, 'could not redeem a ticket');
     },
   });
+  // A dedicated Redis client for the workspace ticket store — the key namespace
+  // (`tandem:ws-ticket:`) is different from v1's, but sharing a client would let
+  // one side's blocking command stall the other.
+  const workspaceTicketRedis = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
+  workspaceTicketRedis.on('error', (error: unknown) => {
+    logger.error({ err: error }, 'workspace ticket store error');
+  });
+  workspaceTickets = new RedisWorkspaceTicketStore(workspaceTicketRedis, {
+    onError: (error) => {
+      logger.error({ err: error }, 'could not redeem a workspace ticket');
+    },
+  });
   logger.info('clustering enabled');
 } else {
   logger.info('running as a single instance: no cluster bus');
@@ -54,6 +80,8 @@ const app = buildApp({
   secureCookies: config.secureCookies,
   bus,
   tickets,
+  workspaceBus,
+  workspaceTickets,
   logger,
 });
 

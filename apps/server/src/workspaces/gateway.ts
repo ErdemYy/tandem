@@ -1,4 +1,5 @@
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
 
 import { CLOSE_CODES, LIMITS, type WorkspaceJoinMessage } from '@tandem/protocol';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
@@ -42,6 +43,12 @@ export interface WorkspaceGatewayOptions {
   readonly sweepIntervalMs?: number;
   /** WS path; overridable so tests can attach several gateways to one process. */
   readonly path?: string;
+  /**
+   * When true, the gateway does not attach ws's upgrade listener to `server`.
+   * `buildApp` uses this so v1 and v2 gateways can share one HTTP server; ws
+   * otherwise 400-aborts every upgrade whose path does not match its own.
+   */
+  readonly noServer?: boolean;
 }
 
 export class WorkspaceGateway {
@@ -60,19 +67,21 @@ export class WorkspaceGateway {
       sweepIntervalMs: 30_000,
       path: '/ws2',
       bus: options.bus ?? nullWorkspaceBus(),
+      noServer: false,
       ...options,
     };
     this.#bus = this.#options.bus;
     this.#log = options.logger;
 
-    this.#wss = new WebSocketServer({
-      server,
-      path: this.#options.path,
-      // `ws` closes the socket before a byte reaches our code when a frame is
-      // over-sized. The point is that oversize frames are never buffered into
-      // a string just so we can decide to reject them.
-      maxPayload: LIMITS.maxMessageBytes,
-    });
+    // See `Gateway`: in noServer mode the caller routes upgrades. `maxPayload`
+    // still applies — ws refuses oversize frames before they reach us.
+    this.#wss = this.#options.noServer
+      ? new WebSocketServer({ noServer: true, maxPayload: LIMITS.maxMessageBytes })
+      : new WebSocketServer({
+          server,
+          path: this.#options.path,
+          maxPayload: LIMITS.maxMessageBytes,
+        });
 
     this.#wss.on('connection', (socket: WebSocket) => {
       this.#attach(socket);
@@ -102,6 +111,16 @@ export class WorkspaceGateway {
 
   room(workspaceId: string): WorkspaceRoom | undefined {
     return this.#rooms.get(workspaceId);
+  }
+
+  /**
+   * Handle an HTTP upgrade routed here by the caller. Only valid in noServer
+   * mode. Delegates to ws so the code path is identical to attached mode.
+   */
+  handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
+    this.#wss.handleUpgrade(request, socket, head, (ws) => {
+      this.#wss.emit('connection', ws, request);
+    });
   }
 
   #attach(socket: WebSocket): void {

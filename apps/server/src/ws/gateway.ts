@@ -1,4 +1,5 @@
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
 
 import { CLOSE_CODES, LIMITS, type JoinMessage } from '@tandem/protocol';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
@@ -55,6 +56,13 @@ export interface GatewayOptions {
    * level of text (ADR-0011).
    */
   readonly replicaStaleAfterMs?: number;
+  /**
+   * When true, the gateway does not attach ws's upgrade listener to `server`.
+   * The caller must route HTTP upgrade events and call `handleUpgrade` — used
+   * by `buildApp` because two gateways cannot share the same HTTP server in
+   * attached mode (ws 400-aborts every path that does not match its own).
+   */
+  readonly noServer?: boolean;
 }
 
 export class Gateway {
@@ -62,7 +70,7 @@ export class Gateway {
   readonly #rooms = new Map<string, DocRoom>();
   /** In-flight loads, so two simultaneous joins do not each replay the log. */
   readonly #loading = new Map<string, Promise<DocRoom>>();
-  readonly #options: Required<GatewayOptions>;
+  readonly #options: Required<Omit<GatewayOptions, 'noServer'>> & { noServer: boolean };
   readonly #bus: ClusterBus;
   readonly #log: Logger;
   readonly #sweeper: ReturnType<typeof setInterval>;
@@ -78,19 +86,27 @@ export class Gateway {
       collectIntervalMs: 60_000,
       replicaStaleAfterMs: 7 * 24 * 60 * 60_000,
       bus: options.bus ?? nullBus(),
+      noServer: false,
       ...options,
     };
     this.#bus = this.#options.bus;
     this.#log = options.logger;
 
-    this.#wss = new WebSocketServer({
-      server,
-      path: '/ws',
-      // `ws` closes the socket itself when a frame exceeds this, before a single byte
-      // reaches our code. That is the point: an oversize frame must never be buffered
-      // into a string just so we can decide to reject it.
-      maxPayload: LIMITS.maxMessageBytes,
-    });
+    // `noServer` mode: skip ws's own upgrade listener. The caller (`buildApp`)
+    // routes upgrades and calls `handleUpgrade` — needed when two gateways
+    // share one HTTP server, because ws otherwise 400-aborts every path that
+    // does not match its own `path`.
+    //
+    // `maxPayload` still applies: ws closes the socket itself when a frame
+    // exceeds it, before a byte reaches our code, so an oversize frame is
+    // never buffered into a string just to be rejected.
+    this.#wss = this.#options.noServer
+      ? new WebSocketServer({ noServer: true, maxPayload: LIMITS.maxMessageBytes })
+      : new WebSocketServer({
+          server,
+          path: '/ws',
+          maxPayload: LIMITS.maxMessageBytes,
+        });
 
     this.#wss.on('connection', (socket: WebSocket) => {
       this.#attach(socket);
@@ -134,6 +150,19 @@ export class Gateway {
 
   room(documentId: string): DocRoom | undefined {
     return this.#rooms.get(documentId);
+  }
+
+  /**
+   * Handle an HTTP upgrade routed here by the caller.
+   *
+   * Only valid when the gateway was built with `noServer: true`. Delegates to
+   * ws's `handleUpgrade`, which completes the handshake and emits `connection`
+   * — same code path as attached mode, minus the path check ws would do.
+   */
+  handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
+    this.#wss.handleUpgrade(request, socket, head, (ws) => {
+      this.#wss.emit('connection', ws, request);
+    });
   }
 
   #attach(socket: WebSocket): void {
