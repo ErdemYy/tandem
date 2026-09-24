@@ -1,4 +1,8 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { css } from '@codemirror/lang-css';
+import { html } from '@codemirror/lang-html';
+import { javascript } from '@codemirror/lang-javascript';
+import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view';
@@ -168,8 +172,26 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
 );
 
 function languageExtension(language: string | null): Extension {
-  // Only markdown is bundled today — other identifiers fall back to plain text so we
-  // do not pull a syntax pack per file until the language switcher lands.
-  if (language === 'markdown' || language === 'md') return markdown();
-  return [];
+  // The set of syntax packs we bundle. `paths.ts:languageFromPath` produces these
+  // identifiers from file extensions, and anything else falls through to plain
+  // text — a language we do not recognise is still fully editable, just uncoloured.
+  switch (language) {
+    case 'markdown':
+    case 'md':
+      return markdown();
+    case 'typescript':
+      // The `javascript` pack recognises both — passing both flags gets TSX
+      // parsing (JSX inside a `.tsx` file) without a second dependency.
+      return javascript({ typescript: true, jsx: true });
+    case 'javascript':
+      return javascript({ jsx: true });
+    case 'json':
+      return json();
+    case 'css':
+      return css();
+    case 'html':
+      return html();
+    default:
+      return [];
+  }
 }
