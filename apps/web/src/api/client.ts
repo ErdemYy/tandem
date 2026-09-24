@@ -51,51 +51,10 @@ export interface Me {
 
 export type Role = 'owner' | 'editor' | 'viewer';
 
-export interface DocumentSummary {
-  readonly id: string;
-  readonly title: string;
-  readonly role: Role;
-  readonly ownerName: string;
-  readonly updatedAt: string;
-}
-
 /** Where a comment is attached: CRDT identities, so it survives edits around it. */
 export interface CommentAnchor {
   readonly start: OpRef;
   readonly end: OpRef;
-}
-
-export interface Comment {
-  readonly id: string;
-  readonly body: string;
-  readonly anchor: CommentAnchor;
-  /**
-   * The text as it read when the comment was written.
-   *
-   * Shown when the anchor no longer resolves — the words were deleted, and once they
-   * have also been collected they are gone for good. Without it the comment would be
-   * about nothing.
-   */
-  readonly quoted: string;
-  readonly createdAt: string;
-  readonly resolved: boolean;
-  readonly authorId: string;
-  readonly authorName: string;
-}
-
-export interface VersionSummary {
-  readonly id: string;
-  readonly label: string | null;
-  readonly createdAt: string;
-  readonly createdBy: string | null;
-  readonly size: number;
-}
-
-export interface Version {
-  readonly id: string;
-  readonly text: string;
-  readonly label: string | null;
-  readonly createdAt: string;
 }
 
 export interface Member {
@@ -105,7 +64,7 @@ export interface Member {
   readonly role: Role;
 }
 
-// -------------------------------------------------------------------- v2 workspaces
+// -------------------------------------------------------------------- workspaces
 
 export interface WorkspaceSummary {
   readonly id: string;
@@ -122,7 +81,7 @@ export interface WorkspaceFileSummary {
   readonly opCounter: number;
 }
 
-/** A comment on a range of a file. Same anchor shape as v1, just file-scoped. */
+/** A comment on a range of a file. */
 export interface WorkspaceComment {
   readonly id: string;
   readonly fileId: string;
@@ -171,52 +130,6 @@ export const api = {
   logout: () => request<{ ok: true }>('POST', '/auth/logout'),
   me: () => request<Me>('GET', '/me'),
 
-  listDocuments: () => request<DocumentSummary[]>('GET', '/docs'),
-  createDocument: (title?: string) =>
-    request<{ id: string; title: string; role: Role }>(
-      'POST',
-      '/docs',
-      title === undefined ? {} : { title },
-    ),
-  getDocument: (id: string) => request<{ id: string; role: Role }>('GET', `/docs/${id}`),
-  renameDocument: (id: string, title: string) =>
-    request<{ id: string; title: string }>('PATCH', `/docs/${id}`, { title }),
-  deleteDocument: (id: string) => request<void>('DELETE', `/docs/${id}`),
-
-  listMembers: (id: string) => request<Member[]>('GET', `/docs/${id}/members`),
-  addMember: (id: string, email: string, role: 'editor' | 'viewer') =>
-    request<{ userId: string; role: Role }>('POST', `/docs/${id}/members`, { email, role }),
-  removeMember: (id: string, userId: string) =>
-    request<void>('DELETE', `/docs/${id}/members/${userId}`),
-  createShareLink: (id: string, role: 'editor' | 'viewer') =>
-    request<{ token: string; role: Role }>('POST', `/docs/${id}/share-links`, { role }),
-  acceptShareLink: (token: string) =>
-    request<{ documentId: string; role: Role }>('POST', `/share/${token}/accept`),
-
-  listComments: (id: string) => request<Comment[]>('GET', `/docs/${id}/comments`),
-  createComment: (id: string, input: { body: string; anchor: CommentAnchor; quoted: string }) =>
-    request<Comment>('POST', `/docs/${id}/comments`, input),
-  setCommentResolved: (id: string, commentId: string, resolved: boolean) =>
-    request<{ ok: true }>('PATCH', `/docs/${id}/comments/${commentId}`, { resolved }),
-  deleteComment: (id: string, commentId: string) =>
-    request<{ ok: true }>('DELETE', `/docs/${id}/comments/${commentId}`),
-
-  listVersions: (id: string) => request<VersionSummary[]>('GET', `/docs/${id}/versions`),
-  getVersion: (id: string, versionId: string) =>
-    request<Version>('GET', `/docs/${id}/versions/${versionId}`),
-  /** A label makes it a deliberate save; without one the server may decline as too soon. */
-  createVersion: (id: string, label: string | null) =>
-    request<{ created: boolean; id?: string }>('POST', `/docs/${id}/versions`, { label }),
-
-  /**
-   * A WebSocket ticket. Single use and short-lived, so this is called again on every
-   * reconnection rather than cached.
-   */
-  wsTicket: (docId: string) =>
-    request<{ ticket: string; role: Role }>('POST', '/ws-ticket', { docId }),
-
-  // ---------------------------------------------------------------- v2 workspaces
-
   listWorkspaces: () => request<WorkspaceSummary[]>('GET', '/workspaces'),
   createWorkspace: (title?: string) =>
     request<{ id: string; title: string; role: Role }>(
@@ -243,10 +156,10 @@ export const api = {
   removeWorkspaceMember: (id: string, userId: string) =>
     request<void>('DELETE', `/workspaces/${id}/members/${userId}`),
 
-  createWorkspaceShareLink: (id: string, role: 'editor' | 'viewer') =>
+  createShareLink: (id: string, role: 'editor' | 'viewer') =>
     request<{ token: string; role: Role }>('POST', `/workspaces/${id}/share-links`, { role }),
-  acceptWorkspaceShareLink: (token: string) =>
-    request<{ workspaceId: string; role: Role }>('POST', `/workspace-share/${token}/accept`),
+  acceptShareLink: (token: string) =>
+    request<{ workspaceId: string; role: Role }>('POST', `/share/${token}/accept`),
 
   listWorkspaceComments: (id: string, fileId: string) =>
     request<WorkspaceComment[]>('GET', `/workspaces/${id}/files/${fileId}/comments`),
@@ -270,9 +183,9 @@ export const api = {
     request<{ created: boolean; id?: string }>('POST', `/workspaces/${id}/versions`, { label }),
 
   /**
-   * A workspace WebSocket ticket. Same rule as v1: single use and short-lived, so
-   * this is called again on every reconnection rather than cached.
+   * A WebSocket ticket. Single use and short-lived, so this is called again on every
+   * reconnection rather than cached.
    */
-  wsTicketWorkspace: (workspaceId: string) =>
-    request<{ ticket: string; role: Role }>('POST', '/ws-ticket-workspace', { workspaceId }),
+  wsTicket: (workspaceId: string) =>
+    request<{ ticket: string; role: Role }>('POST', '/ws-ticket', { workspaceId }),
 };

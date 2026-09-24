@@ -104,7 +104,7 @@ function harness(overrides: HarnessOverrides = {}): Harness {
   };
 
   const client = new WorkspaceClient({
-    url: 'ws://test/ws2',
+    url: 'ws://test/ws',
     workspaceId: 'ws-1',
     clientId: overrides.clientId ?? 'alice',
     getTicket:

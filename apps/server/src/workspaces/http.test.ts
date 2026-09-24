@@ -370,7 +370,7 @@ describe('workspace HTTP — share links', () => {
     const { token } = link.json as { token: string };
     expect(token.length).toBeGreaterThanOrEqual(32);
 
-    const accepted = await bob.call('POST', `/workspace-share/${token}/accept`);
+    const accepted = await bob.call('POST', `/share/${token}/accept`);
     expect(accepted.status).toBe(200);
     expect((accepted.json as { workspaceId: string; role: string }).workspaceId).toBe(id);
     expect(await rig.repo.roleOf(id, bob.userId)).toBe('editor');
@@ -394,12 +394,12 @@ describe('workspace HTTP — share links', () => {
     const rig = await startRig();
     const bob = new Client(rig);
     await bob.loginAs(uniqueEmail('bob'), 'Bob');
-    const bad = await bob.call('POST', '/workspace-share/does-not-exist/accept');
+    const bad = await bob.call('POST', '/share/does-not-exist/accept');
     expect(bad.status).toBe(404);
 
     // Too short: the route rejects a token that could not have been minted here
     // rather than letting it hit the database.
-    const short = await bob.call('POST', '/workspace-share/xy/accept');
+    const short = await bob.call('POST', '/share/xy/accept');
     expect(short.status).toBe(404);
   });
 });
@@ -411,7 +411,7 @@ describe('workspace HTTP — WebSocket ticket', () => {
     await alice.loginAs(uniqueEmail('alice'), 'Alice');
     const created = await alice.call('POST', '/workspaces', { title: 'ticketed' });
     const { id } = created.json as { id: string };
-    const ticketResp = await alice.call('POST', '/ws-ticket-workspace', { workspaceId: id });
+    const ticketResp = await alice.call('POST', '/ws-ticket', { workspaceId: id });
     expect(ticketResp.status).toBe(200);
     const { ticket, role } = ticketResp.json as { ticket: string; role: string };
     expect(role).toBe('owner');
@@ -428,7 +428,7 @@ describe('workspace HTTP — WebSocket ticket', () => {
     await bob.loginAs(uniqueEmail('bob'), 'Bob');
     const created = await alice.call('POST', '/workspaces', { title: 'no-strangers' });
     const { id } = created.json as { id: string };
-    const attempt = await bob.call('POST', '/ws-ticket-workspace', { workspaceId: id });
+    const attempt = await bob.call('POST', '/ws-ticket', { workspaceId: id });
     expect(attempt.status).toBe(404);
   });
 });

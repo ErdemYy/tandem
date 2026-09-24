@@ -252,7 +252,7 @@ export function registerWorkspaceHttpRoutes(
     return reply.code(201).send({ token, role: body.data.role });
   });
 
-  app.post('/workspace-share/:token/accept', async (request, reply) => {
+  app.post('/share/:token/accept', async (request, reply) => {
     const user = requireUser(request, reply);
     if (user === null) return reply;
     const token = (request.params as { token?: string }).token;
@@ -439,7 +439,7 @@ export function registerWorkspaceHttpRoutes(
    * socket can enforce it without a second database round-trip on every
    * message.
    */
-  app.post('/ws-ticket-workspace', async (request, reply) => {
+  app.post('/ws-ticket', async (request, reply) => {
     const user = requireUser(request, reply);
     if (user === null) return reply;
     const body = ticketBody.safeParse(request.body);

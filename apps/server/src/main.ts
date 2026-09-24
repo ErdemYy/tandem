@@ -1,11 +1,9 @@
 import { Redis } from 'ioredis';
 
 import { buildApp } from './app.js';
-import { nullBus, redisBus, type ClusterBus } from './cluster/bus.js';
 import { loadConfig } from './config.js';
 import { createDb, runMigrations } from './db/index.js';
 import { createLogger } from './observability/logger.js';
-import { MemoryTicketStore, RedisTicketStore, type TicketStore } from './ws/tickets.js';
 import { nullWorkspaceBus, redisWorkspaceBus, type WorkspaceBus } from './workspaces/bus.js';
 import {
   MemoryWorkspaceTicketStore,
@@ -26,44 +24,25 @@ if (process.env.MIGRATE_ON_START !== 'false') {
   await runMigrations(db);
 }
 
-let bus: ClusterBus = nullBus();
-let tickets: TicketStore = new MemoryTicketStore();
 let workspaceBus: WorkspaceBus = nullWorkspaceBus();
 let workspaceTickets: WorkspaceTicketStore = new MemoryWorkspaceTicketStore();
 
 if (config.redisUrl !== null) {
-  bus = redisBus({
-    url: config.redisUrl,
-    onError: (error) => {
-      logger.error({ err: error }, 'cluster bus error');
-    },
-  });
   workspaceBus = redisWorkspaceBus({
     url: config.redisUrl,
     onError: (error) => {
       logger.error({ err: error }, 'workspace cluster bus error');
     },
   });
+  // Tickets have to be shared: without sticky routing the socket can land on a
+  // different instance from the one that issued the ticket, and every such
+  // connection would be refused. Uses a dedicated Redis client so a blocking
+  // command on one side never stalls the other.
   const ticketRedis = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
   ticketRedis.on('error', (error: unknown) => {
-    logger.error({ err: error }, 'ticket store error');
-  });
-  // Tickets have to be shared: without sticky routing the socket can land on a
-  // different instance from the one that issued the ticket, and every such connection
-  // would be refused.
-  tickets = new RedisTicketStore(ticketRedis, {
-    onError: (error) => {
-      logger.error({ err: error }, 'could not redeem a ticket');
-    },
-  });
-  // A dedicated Redis client for the workspace ticket store — the key namespace
-  // (`tandem:ws-ticket:`) is different from v1's, but sharing a client would let
-  // one side's blocking command stall the other.
-  const workspaceTicketRedis = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
-  workspaceTicketRedis.on('error', (error: unknown) => {
     logger.error({ err: error }, 'workspace ticket store error');
   });
-  workspaceTickets = new RedisWorkspaceTicketStore(workspaceTicketRedis, {
+  workspaceTickets = new RedisWorkspaceTicketStore(ticketRedis, {
     onError: (error) => {
       logger.error({ err: error }, 'could not redeem a workspace ticket');
     },
@@ -78,8 +57,6 @@ const app = buildApp({
   db,
   allowedOrigins: config.allowedOrigins,
   secureCookies: config.secureCookies,
-  bus,
-  tickets,
   workspaceBus,
   workspaceTickets,
   logger,

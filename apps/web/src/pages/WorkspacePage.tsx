@@ -28,7 +28,7 @@ import { Workspace } from '../workspaces/workspace.js';
 
 function websocketUrl(): string {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${location.host}/ws2`;
+  return `${protocol}//${location.host}/ws`;
 }
 
 /** Presence expires on the server after thirty seconds; keep it alive. */
@@ -99,7 +99,7 @@ export function WorkspacePage({
           url: websocketUrl(),
           workspaceId,
           clientId: acquired.clientId,
-          getTicket: async () => (await api.wsTicketWorkspace(workspaceId)).ticket,
+          getTicket: async () => (await api.wsTicket(workspaceId)).ticket,
           persistence: store,
           onStatus: (next) => {
             setStatus(next);

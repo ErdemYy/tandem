@@ -97,7 +97,7 @@ function harness(): Harness {
   const fileChanges: Harness['fileChanges'] = [];
 
   const workspace = new Workspace({
-    url: 'ws://test/ws2',
+    url: 'ws://test/ws',
     workspaceId: 'ws-1',
     clientId: 'alice',
     getTicket: () => Promise.resolve('a-ticket-long-enough-to-pass'),

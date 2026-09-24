@@ -10,20 +10,16 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
 - `pnpm install` install deps
 - `pnpm dev` run server + web in watch mode
 - `pnpm test` unit, property and integration tests (vitest; needs Postgres running)
-- `pnpm test:e2e` Playwright end-to-end tests (needs `pnpm exec playwright install chromium` once)
+- `pnpm test:e2e` Playwright end-to-end tests (needs `pnpm exec playwright install chromium` once).
+  The v1 suite was removed in Tur 3e-2; the workspace-flow suite is a follow-up.
 - `pnpm lint` / `pnpm typecheck` / `pnpm format` / `pnpm format:check`
 - `pnpm routing:test` self-test for the task classifier in `.claude/hooks/`
-- `pnpm demo:seed` creates a demo account and a document with content, over the real
-  WebSocket (`BASE_URL=http://localhost` for the compose stack)
 - `pnpm build` build every package
 - `pnpm bench` CRDT benchmarks against Yjs on real editing traces (`bench/`). Traces are
   downloaded on first use into `bench/traces/`, which is git-ignored.
 - `docker compose up -d postgres redis` local backing services
 - `docker compose -f deploy/compose.yml up --build` the full stack: three server
   instances behind Caddy, plus Prometheus and Grafana
-- `E2E_BASE_URL=http://localhost pnpm test:e2e` run the end-to-end suite against that
-  stack instead of the dev servers. This is how cluster behaviour is verified; several
-  bugs only ever appeared with more than one instance.
 - `pnpm --filter @tandem/server db:generate` generate a migration after a schema change
 
 ## Environment

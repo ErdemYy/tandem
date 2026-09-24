@@ -120,7 +120,7 @@ async function requestTicket(
 ): Promise<string> {
   const response = await rig.app.inject({
     method: 'POST',
-    url: '/ws-ticket-workspace',
+    url: '/ws-ticket',
     payload: { workspaceId },
     headers: { cookie: sessionCookie, origin: 'http://localhost' },
   });
@@ -453,7 +453,7 @@ describe('WorkspaceGateway — end to end', () => {
 
     const response = await rig.app.inject({
       method: 'POST',
-      url: '/ws-ticket-workspace',
+      url: '/ws-ticket',
       payload: { workspaceId: workspace.id },
       headers: { cookie, origin: 'http://localhost' },
     });

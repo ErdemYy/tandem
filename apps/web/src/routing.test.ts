@@ -6,8 +6,6 @@ describe('routing', () => {
   it('reads the top-level routes', () => {
     expect(parseRoute('/')).toEqual({ name: 'list' });
     expect(parseRoute('')).toEqual({ name: 'list' });
-    expect(parseRoute('/d/abc-123')).toEqual({ name: 'document', id: 'abc-123' });
-    expect(parseRoute('/join/tok')).toEqual({ name: 'join', token: 'tok' });
   });
 
   it('reads workspace routes with and without a file segment', () => {
@@ -17,14 +15,16 @@ describe('routing', () => {
       id: 'ws-1',
       fileId: 'file-42',
     });
-    expect(parseRoute('/jw/token-xyz')).toEqual({ name: 'join-workspace', token: 'token-xyz' });
+  });
+
+  it('reads a join token for a workspace share link', () => {
+    expect(parseRoute('/join/token-xyz')).toEqual({ name: 'join', token: 'token-xyz' });
   });
 
   it('falls back to the list for anything it does not recognise', () => {
     expect(parseRoute('/nonsense/here')).toEqual({ name: 'list' });
-    expect(parseRoute('/d')).toEqual({ name: 'list' });
     expect(parseRoute('/w')).toEqual({ name: 'list' });
-    // Half a workspace deep link — missing fileId after `/f` — resolves to the workspace
+    // Half a deep link — missing fileId after `/f` — resolves to the workspace
     // itself, so a broken link at least lands somewhere useful.
     expect(parseRoute('/w/ws-1/f')).toEqual({ name: 'workspace', id: 'ws-1', fileId: null });
   });
@@ -32,11 +32,9 @@ describe('routing', () => {
   it('round-trips every route through its path', () => {
     const routes: Route[] = [
       { name: 'list' },
-      { name: 'document', id: 'a/b c' },
-      { name: 'join', token: 'tok/en' },
       { name: 'workspace', id: 'ws/one', fileId: null },
       { name: 'workspace', id: 'ws/one', fileId: 'file id/with/slashes' },
-      { name: 'join-workspace', token: 't/o k' },
+      { name: 'join', token: 't/o k' },
     ];
     for (const route of routes) {
       expect(parseRoute(pathOf(route))).toEqual(route);
@@ -44,11 +42,8 @@ describe('routing', () => {
   });
 
   it('does not collide with the API paths the dev server proxies', () => {
-    // `/share/:token` and `/workspace-share/:token` belong to the server; the client
-    // redeems them at `/join` and `/jw` respectively.
+    // `/share/:token` is the server route the client redeems at `/join`.
     expect(parseRoute('/share/anything')).toEqual({ name: 'list' });
-    expect(parseRoute('/workspace-share/anything')).toEqual({ name: 'list' });
-    expect(parseRoute('/docs')).toEqual({ name: 'list' });
     expect(parseRoute('/workspaces')).toEqual({ name: 'list' });
   });
 });

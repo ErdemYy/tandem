@@ -19,8 +19,8 @@ import type { WorkspaceVersionSnapshot } from './db/schema.js';
  * already have their own suites. This test proves that when `buildApp` wires
  * them together with the docs code they coexist correctly: the workspace HTTP
  * surface answers on the same Fastify instance, the socket handshake works on
- * `/ws2` alongside `/ws`, and the version-taker reads live text from the room
- * the socket is holding rather than falling back to an empty snapshot.
+ * `/ws`, and the version-taker reads live text from the room the socket is
+ * holding rather than falling back to an empty snapshot.
  */
 
 const ORIGIN = 'http://localhost:5173';
@@ -106,7 +106,7 @@ class Client {
   }
 
   async ticketFor(workspaceId: string): Promise<string> {
-    const result = await this.call('POST', '/ws-ticket-workspace', { workspaceId });
+    const result = await this.call('POST', '/ws-ticket', { workspaceId });
     const ticket = (result.json as { ticket?: string }).ticket;
     if (ticket === undefined) throw new Error(`no ticket: ${JSON.stringify(result.json)}`);
     return ticket;
@@ -119,7 +119,7 @@ class WsClient {
   readonly #ws: WebSocket;
 
   constructor(port: number) {
-    this.#ws = new WebSocket(`ws://127.0.0.1:${String(port)}/ws2`);
+    this.#ws = new WebSocket(`ws://127.0.0.1:${String(port)}/ws`);
     this.#ws.on('message', (data, isBinary) => {
       if (isBinary) return;
       const parsed = parseServerMessageV2(textOf(data));
@@ -189,22 +189,17 @@ afterEach(async () => {
 });
 
 describe('buildApp — v2 workspace surface', () => {
-  it('exposes /workspaces alongside /docs on the same instance', async () => {
+  it('exposes /workspaces on the same instance', async () => {
     const app = await startServer();
     const alice = new Client(app, freshEmail());
     await alice.register('Alice');
 
-    // v1 still answers.
-    const doc = await alice.call('POST', '/docs', { title: 'legacy' });
-    expect(doc.status).toBe(201);
-
-    // v2 answers too.
     const ws = await alice.call('POST', '/workspaces', { title: 'modern' });
     expect(ws.status).toBe(201);
     expect((ws.json as { role: string }).role).toBe('owner');
   });
 
-  it('joins /ws2, sends an update, then a POST /versions captures the live text', async () => {
+  it('joins /ws, sends an update, then a POST /versions captures the live text', async () => {
     // This is the version-taker's promise end-to-end: what the client typed
     // becomes what the saved snapshot holds, because the closure reads from
     // the room the socket is holding.
