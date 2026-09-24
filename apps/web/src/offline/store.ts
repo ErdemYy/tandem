@@ -280,3 +280,25 @@ export class DocumentPersistence {
 export function replicaKey(docId: string, clientId: string): string {
   return `${docId}:${clientId}`;
 }
+
+/**
+ * Storage key for one replica of one workspace file (ADR-0017).
+ *
+ * The `ws:` prefix keeps v1 and v2 keys in the same object store without them
+ * ever colliding — v1 keys look like `${docId}:${clientId}` and this one nests
+ * `${workspaceId}:${fileId}:${clientId}` inside a namespace. Same store, so a
+ * private-browsing user does not run into two open handles.
+ */
+export function workspaceFileKey(workspaceId: string, fileId: string, clientId: string): string {
+  return `ws:${workspaceId}:${fileId}:${clientId}`;
+}
+
+/**
+ * Storage key for the file-tree state of one workspace replica.
+ *
+ * The tree is small and always fits in one blob, so it is stored under a single
+ * key rather than one per record. Same namespace rule as the file key.
+ */
+export function workspaceTreeKey(workspaceId: string, clientId: string): string {
+  return `ws:${workspaceId}:tree:${clientId}`;
+}
