@@ -7,10 +7,10 @@ const API = 'http://localhost:3001';
  * The client never needs to know the server's URL: in development these paths are
  * proxied to the API, and in production Caddy serves both from one origin.
  *
- * The API paths are listed explicitly rather than behind a single `/api` prefix,
- * because those are the paths PROJECT_PLAN.md section 8.6 defines. Client-side routes
- * are kept clear of them — the page that redeems a share link is `/join/:token`, not
- * `/share/:token`, so it is not swallowed by the proxy.
+ * The API paths are listed explicitly rather than behind a single `/api` prefix so
+ * that client-side routes never collide with a proxy prefix. The share-link
+ * redemption page is `/join/:token` on the client and `/share/:token/accept` on the
+ * server, kept distinct so the client route is never swallowed by the proxy.
  */
 export default defineConfig({
   plugins: [react()],
@@ -18,8 +18,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/auth': { target: API, changeOrigin: true },
-      '/docs': { target: API, changeOrigin: true },
       '/me': { target: API, changeOrigin: true },
+      '/workspaces': { target: API, changeOrigin: true },
       '/ws-ticket': { target: API, changeOrigin: true },
       '/share': { target: API, changeOrigin: true },
       '/healthz': { target: API, changeOrigin: true },

@@ -2459,3 +2459,166 @@ kbd {
     border-bottom: 1px solid var(--border);
   }
 }
+
+/* -------------------------------------------------------------- Share dialog (Tur 7) */
+.ws-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: grid;
+  place-items: center;
+  z-index: 100;
+  padding: 24px;
+}
+
+.ws-dialog {
+  width: min(560px, 100%);
+  max-height: 80vh;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
+  z-index: 1;
+}
+
+.ws-dialog-head h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--fg-strong);
+}
+
+.ws-dialog-error {
+  margin: 8px 18px 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(255, 138, 138, 0.12);
+  color: var(--off);
+  font-size: 12px;
+}
+
+.ws-dialog-section {
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ws-dialog-section:last-child {
+  border-bottom: none;
+}
+
+.ws-dialog-section h3 {
+  margin: 0 0 8px 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ws-share-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.ws-share-row input[type='email'],
+.ws-share-row input[type='text'],
+.ws-share-row select {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.ws-share-row input[type='email'],
+.ws-share-row input[type='text'] {
+  flex: 1;
+}
+
+.ws-share-row select {
+  min-width: 92px;
+}
+
+.ws-member-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-member-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.ws-member-identity {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-member-name {
+  font-size: 13px;
+  color: var(--fg-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-member-email {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-member-row select {
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.ws-share-link-out {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.ws-share-link-out input {
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12px;
+}

@@ -10,6 +10,7 @@ import { navigate, replaceUrl } from '../routing.js';
 import { ThemeToggle } from '../theme/theme.js';
 import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
 import { Explorer } from '../workspaces/Explorer.js';
+import { ShareDialog } from '../workspaces/ShareDialog.js';
 import { StatusBar } from '../workspaces/StatusBar.js';
 import { TabBar } from '../workspaces/TabBar.js';
 import { WorkspaceEditor, type WorkspaceEditorHandle } from '../workspaces/WorkspaceEditor.js';
@@ -58,6 +59,7 @@ export function WorkspacePage({
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   const workspaceRef = useRef<Workspace | null>(null);
   const editorRef = useRef<WorkspaceEditorHandle | null>(null);
@@ -417,6 +419,47 @@ export function WorkspacePage({
             </svg>
             Commands
           </button>
+          {role === 'owner' && (
+            <button
+              type="button"
+              className="icon-btn accent"
+              title="Share workspace"
+              data-testid="open-share"
+              onClick={() => {
+                setSharing(true);
+              }}
+            >
+              <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+                <circle
+                  cx="6"
+                  cy="10"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <circle
+                  cx="14"
+                  cy="5.5"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <circle
+                  cx="14"
+                  cy="14.5"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <line x1="8" y1="8.8" x2="12" y2="6.5" stroke="currentColor" strokeWidth="1.5" />
+                <line x1="8" y1="11.2" x2="12" y2="13.5" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+              Share
+            </button>
+          )}
           <ThemeToggle />
         </div>
       </header>
@@ -482,6 +525,15 @@ export function WorkspacePage({
           setPaletteOpen(false);
         }}
       />
+
+      {sharing && (
+        <ShareDialog
+          workspaceId={workspaceId}
+          onClose={() => {
+            setSharing(false);
+          }}
+        />
+      )}
     </div>
   );
 }
