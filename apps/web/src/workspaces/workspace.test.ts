@@ -495,3 +495,188 @@ describe('Workspace — join carries live openFileIds and sv', () => {
     expect(latest?.sv.alice).toBe(3);
   });
 });
+
+describe('Workspace — restore()', () => {
+  it('is a no-op when the store is empty', async () => {
+    const h = harness();
+    await h.workspace.restore();
+    expect(h.workspace.files()).toEqual([]);
+  });
+
+  it('rehydrates the tree from persisted state', async () => {
+    // Seed the store: two live files and one tombstoned file with a full stamp.
+    const stored = [
+      {
+        id: 'file-a',
+        path: '/src/a.ts',
+        language: 'typescript',
+        pathLamport: 1,
+        pathClient: 'alice',
+        languageLamport: 1,
+        languageClient: 'alice',
+        deleted: false,
+        deletedLamport: null,
+        deletedClient: null,
+      },
+      {
+        id: 'file-b',
+        path: '/src/b.ts',
+        language: 'markdown',
+        pathLamport: 2,
+        pathClient: 'alice',
+        languageLamport: 3,
+        languageClient: 'alice',
+        deleted: false,
+        deletedLamport: null,
+        deletedClient: null,
+      },
+      {
+        id: 'file-tomb',
+        path: '/gone.ts',
+        language: null,
+        pathLamport: 4,
+        pathClient: 'alice',
+        languageLamport: 4,
+        languageClient: 'alice',
+        deleted: true,
+        deletedLamport: 5,
+        deletedClient: 'alice',
+      },
+    ];
+    const h = harness();
+    h.store.entries.set('ws:ws-1:tree:alice', new TextEncoder().encode(JSON.stringify(stored)));
+
+    await h.workspace.restore();
+
+    const files = h.workspace.files().map((f) => ({
+      id: f.id,
+      path: f.path,
+      language: f.language,
+    }));
+    expect(files).toEqual([
+      { id: 'file-a', path: '/src/a.ts', language: 'typescript' },
+      { id: 'file-b', path: '/src/b.ts', language: 'markdown' },
+    ]);
+  });
+
+  it('rehydrates a doc for a file that has been added to the open set', async () => {
+    const h = harness();
+    // Seed a doc as if we had unloaded with these bytes.
+    const source = new SequenceDoc('alice');
+    source.applyUpdate(new Doc('alice').insert(0, 'hello offline'));
+    h.store.entries.set('ws:ws-1:file-a:alice', source.encodeState());
+
+    h.workspace.openFile('file-a');
+    await h.workspace.restore();
+
+    const doc = h.workspace.docFor('file-a');
+    expect(doc?.toString()).toBe('hello offline');
+  });
+
+  it('leaves files not in the open set alone', async () => {
+    const h = harness();
+    const source = new SequenceDoc('alice');
+    source.applyUpdate(new Doc('alice').insert(0, 'hidden'));
+    h.store.entries.set('ws:ws-1:file-a:alice', source.encodeState());
+
+    // Do not openFile('file-a')
+    await h.workspace.restore();
+
+    expect(h.workspace.docFor('file-a')).toBeNull();
+  });
+
+  it('survives corrupt tree bytes and corrupt file bytes', async () => {
+    const h = harness();
+    h.store.entries.set('ws:ws-1:tree:alice', new TextEncoder().encode('{not-json'));
+    h.store.entries.set('ws:ws-1:file-a:alice', new Uint8Array([0xff, 0x00, 0x99]));
+
+    h.workspace.openFile('file-a');
+    await h.workspace.restore();
+
+    expect(h.workspace.files()).toEqual([]);
+    expect(h.workspace.docFor('file-a')).toBeNull();
+  });
+
+  it('reports the restored state via onTreeChange and onFileChange', async () => {
+    const h = harness();
+    h.store.entries.set(
+      'ws:ws-1:tree:alice',
+      new TextEncoder().encode(
+        JSON.stringify([
+          {
+            id: 'file-a',
+            path: '/a.ts',
+            language: null,
+            pathLamport: 1,
+            pathClient: 'alice',
+            languageLamport: 1,
+            languageClient: 'alice',
+            deleted: false,
+            deletedLamport: null,
+            deletedClient: null,
+          },
+        ]),
+      ),
+    );
+    const source = new SequenceDoc('alice');
+    source.applyUpdate(new Doc('alice').insert(0, 'x'));
+    h.store.entries.set('ws:ws-1:file-a:alice', source.encodeState());
+
+    const before = h.treeChanges;
+    h.workspace.openFile('file-a');
+    await h.workspace.restore();
+
+    expect(h.treeChanges).toBeGreaterThan(before);
+    // Whole-doc refresh: the file event fires with an empty patch list.
+    const restoredEvents = h.fileChanges.filter(
+      (e) => e.fileId === 'file-a' && e.patches.length === 0,
+    );
+    expect(restoredEvents.length).toBeGreaterThan(0);
+  });
+
+  it('lets workspace.sync converge with the restored tree via LWW', async () => {
+    // A file the tab restored gets a `file.rename` from the server with a
+    // higher lamport; sync's seed should win, not clobber the local one from a
+    // fabricated stale copy.
+    const h = harness();
+    h.store.entries.set(
+      'ws:ws-1:tree:alice',
+      new TextEncoder().encode(
+        JSON.stringify([
+          {
+            id: 'file-a',
+            path: '/old.ts',
+            language: null,
+            pathLamport: 1,
+            pathClient: 'alice',
+            languageLamport: 1,
+            languageClient: 'alice',
+            deleted: false,
+            deletedLamport: null,
+            deletedClient: null,
+          },
+        ]),
+      ),
+    );
+    await h.workspace.restore();
+    expect(h.workspace.files()[0]?.path).toBe('/old.ts');
+
+    (await h.connect()).open();
+    // Server sends a fresher path — same id, higher lamport.
+    h.syncWith({
+      tree: [
+        {
+          id: 'file-a',
+          path: '/new.ts',
+          language: null,
+          pathLamport: 5,
+          pathClient: 'bob',
+          languageLamport: 1,
+          languageClient: 'alice',
+          deleted: false,
+        },
+      ],
+    });
+    expect(h.workspace.files()[0]?.path).toBe('/new.ts');
+  });
+});

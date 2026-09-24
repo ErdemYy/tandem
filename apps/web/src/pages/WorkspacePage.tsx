@@ -89,7 +89,7 @@ export function WorkspacePage({
     const listeners: (() => void)[] = [];
 
     void acquireReplicaLease(me.id, workspaceId)
-      .then((acquired) => {
+      .then(async (acquired) => {
         if (disposed) {
           void acquired.release();
           return;
@@ -146,15 +146,24 @@ export function WorkspacePage({
           onPending: setPending,
         });
         workspaceRef.current = workspace;
+
+        // The URL's fileId is opened before restore so `restore()` sees it in the
+        // open set and hydrates the doc from IDB. `openFile` is safe to call
+        // pre-connect: the client buffers the underlying `file.open` message
+        // until the socket is up.
+        if (initialFileId !== null) workspace.openFile(initialFileId);
+
+        // Load tree + open file docs from IndexedDB before opening the socket, so
+        // the first paint after a refresh shows the last-known state instead of a
+        // blank pane while the handshake is in flight. LWW handles convergence
+        // when `workspace.sync` arrives.
+        await workspace.restore();
+        if (disposed) return;
+
         workspace.connect();
         heartbeat = setInterval(() => {
           workspace?.heartbeat();
         }, HEARTBEAT_MS);
-
-        // If the URL came in with a fileId, open it right away — the server will
-        // send its snapshot in the workspace.sync's peers pass, and if not, on
-        // the follow-up file.open we issue.
-        if (initialFileId !== null) workspace.openFile(initialFileId);
 
         // A closing tab flushes best-effort. The workspace's own persistence hooks
         // do the sync journal write.

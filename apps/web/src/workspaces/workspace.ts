@@ -80,15 +80,25 @@ export interface WorkspaceOptions extends WorkspaceEvents {
  * Rebuild a `FileTreeReference` from the flat state the server hands back on
  * `workspace.sync`.
  *
- * The state carries the LWW register keys but not the delete stamp, so a
- * tombstoned file is skipped. If a real `file.delete` arrives later on the wire,
- * `FileTreeReference` integrates it against the record synthesised here — the
- * LWW comparison works on `(lamport, client)` and the delete op has both.
+ * The tree may already hold records restored from IndexedDB (Tur 5b). For those,
+ * a bare `file.create` is idempotent and does not update the registers —
+ * `strictlyGreater` compares stamps, `#integrate` for `file.create` short-circuits
+ * on `records.has(id)`. To make sync converge with restored state, we always
+ * follow the create with `file.rename` and `file.setLanguage` at the sync's
+ * stamps: those are LWW writes on the register, so whoever is stamped later wins
+ * whether or not the record already existed. When the tree is empty, the create
+ * plants both registers at `(pathLamport, pathClient)` and the follow-ups are
+ * either no-ops (same stamp on the path register) or the initial setter for the
+ * language register.
+ *
+ * Tombstoned records are skipped; sync does not carry the delete stamp, and a
+ * real `file.delete` op arrives on the wire soon after.
  */
 function seedTree(tree: FileTreeReference, state: FileTreeState): void {
+  const ops: FileTreeOp[] = [];
   for (const record of state) {
     if (record.deleted) continue;
-    tree.apply({
+    ops.push({
       t: 'file.create',
       id: record.id,
       path: record.path,
@@ -96,23 +106,22 @@ function seedTree(tree: FileTreeReference, state: FileTreeState): void {
       lamport: record.pathLamport,
       client: record.pathClient,
     });
-    // Language may have been changed after create. Applying with the state's
-    // stamps is idempotent — if a real op arrives out of order it either wins
-    // via LWW or is refused by the same rule.
-    const languageMovedAfterCreate =
-      record.languageLamport > record.pathLamport ||
-      (record.languageLamport === record.pathLamport &&
-        record.languageClient !== record.pathClient);
-    if (languageMovedAfterCreate) {
-      tree.apply({
-        t: 'file.setLanguage',
-        id: record.id,
-        language: record.language,
-        lamport: record.languageLamport,
-        client: record.languageClient,
-      });
-    }
+    ops.push({
+      t: 'file.rename',
+      id: record.id,
+      path: record.path,
+      lamport: record.pathLamport,
+      client: record.pathClient,
+    });
+    ops.push({
+      t: 'file.setLanguage',
+      id: record.id,
+      language: record.language,
+      lamport: record.languageLamport,
+      client: record.languageClient,
+    });
   }
+  tree.applyAll(ops);
 }
 
 export class Workspace {
@@ -215,6 +224,33 @@ export class Workspace {
 
   connect(): void {
     this.#client.connect();
+  }
+
+  /**
+   * Hydrate from IndexedDB before the socket goes up.
+   *
+   * The tree is fully idempotent — every register carries `(lamport, client)`, so
+   * whatever the server later sends in `workspace.sync` converges with the local
+   * copy under LWW. The file docs get their local state back so a quick refresh
+   * shows the same text the tab had on unload, rather than a blank pane while the
+   * `file.snapshot` round-trip completes.
+   *
+   * Limitation, tracked as a follow-up: a `file.snapshot` reply from the server
+   * currently replaces the doc via `SequenceDoc.decodeState`, so any ops made in
+   * this tab while offline are still lost when the reply arrives. Restoring the
+   * doc up front means the reader sees their content immediately, but writing
+   * while offline is not a durable path until the reply-side reconciliation lands.
+   *
+   * Only files that were already added to the open set (via `openFile`, typically
+   * from the URL) get hydrated. A file the tab has not asked to open has no
+   * corresponding editor mount and no reason to load its bytes just yet.
+   */
+  async restore(): Promise<void> {
+    if (this.#closed) return;
+    const store = this.#options.persistence;
+    if (store === undefined) return;
+    await this.#restoreTree(store);
+    await this.#restoreOpenFiles(store);
   }
 
   async close(): Promise<void> {
@@ -453,11 +489,86 @@ export class Workspace {
     this.#treePersistence?.schedule();
   }
 
+  async #restoreTree(store: SnapshotStore): Promise<void> {
+    const bytes = await store.load(workspaceTreeKey(this.workspaceId, this.clientId));
+    if (bytes === null || bytes.length === 0) return;
+    let records: readonly StoredFileRecord[];
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+      if (!Array.isArray(parsed)) return;
+      records = parsed as readonly StoredFileRecord[];
+    } catch {
+      // Corrupt IDB row is not fatal — the sync answer replaces it a moment later.
+      return;
+    }
+    const ops: FileTreeOp[] = [];
+    for (const record of records) {
+      // Order matches `seedTree` on `workspace.sync`: create, then setLanguage if
+      // the language register was written after the create, then delete if the
+      // record carries a full delete stamp. A saved record with `deleted: true`
+      // but no stamp — from an older save format — is skipped rather than left
+      // half-tombstoned, and sync will bring the real state a moment later.
+      ops.push({
+        t: 'file.create',
+        id: record.id,
+        path: record.path,
+        language: record.language,
+        lamport: record.pathLamport,
+        client: record.pathClient,
+      });
+      const languageMovedAfterCreate =
+        record.languageLamport > record.pathLamport ||
+        (record.languageLamport === record.pathLamport &&
+          record.languageClient !== record.pathClient);
+      if (languageMovedAfterCreate) {
+        ops.push({
+          t: 'file.setLanguage',
+          id: record.id,
+          language: record.language,
+          lamport: record.languageLamport,
+          client: record.languageClient,
+        });
+      }
+      if (record.deleted && record.deletedLamport !== null && record.deletedClient !== null) {
+        ops.push({
+          t: 'file.delete',
+          id: record.id,
+          lamport: record.deletedLamport,
+          client: record.deletedClient,
+        });
+      }
+    }
+    this.tree.applyAll(ops);
+    this.#options.onTreeChange?.();
+  }
+
+  async #restoreOpenFiles(store: SnapshotStore): Promise<void> {
+    // A snapshot restored here shows the reader the same text the tab had on
+    // unload, so the first paint is not a spinner. If a `file.snapshot` arrives
+    // later, it replaces this doc — see the note on `restore()` for the offline
+    // write limitation.
+    for (const fileId of this.#openFileIds) {
+      const bytes = await store.load(workspaceFileKey(this.workspaceId, fileId, this.clientId));
+      if (bytes === null || bytes.length === 0) continue;
+      try {
+        const doc = SequenceDoc.decodeState(bytes, this.clientId);
+        this.#docs.set(fileId, doc);
+        // Empty patch list marks this as a whole-doc refresh; the editor treats
+        // it as a mount rather than a diff, which is exactly what a restored
+        // doc should look like.
+        this.#options.onFileChange?.(fileId, []);
+      } catch {
+        // Corrupt bytes: the snapshot reply overrides them.
+      }
+    }
+  }
+
   #encodeTreeState(): Uint8Array {
     // JSON of the raw records — small (a few dozen bytes per file), stable
-    // shape, restore is trivial (`FileTreeReference.applyAll` after synthesising
-    // ops the same way `seedTree` does on `workspace.sync`). Restore on load is
-    // the caller's job; this class only saves.
+    // shape, restore synthesises the equivalent ops and lets LWW converge with
+    // whatever the server later sends. The delete stamp is carried so a
+    // tombstoned file replays with the same `(lamport, client)` pair, keeping
+    // the tree the CRDT would build after replaying real ops.
     const state = this.tree.raw().map((record) => ({
       id: record.id,
       path: record.path.value,
@@ -467,9 +578,28 @@ export class Workspace {
       languageLamport: record.language.lamport,
       languageClient: record.language.client,
       deleted: record.deleted,
+      deletedLamport: record.deletedAt?.lamport ?? null,
+      deletedClient: record.deletedAt?.client ?? null,
     }));
     return new TextEncoder().encode(JSON.stringify(state));
   }
+}
+
+/**
+ * Shape of one row in the persisted tree JSON. Kept internal to the workspace —
+ * the restore path is the only reader.
+ */
+interface StoredFileRecord {
+  readonly id: string;
+  readonly path: string;
+  readonly language: string | null;
+  readonly pathLamport: number;
+  readonly pathClient: string;
+  readonly languageLamport: number;
+  readonly languageClient: string;
+  readonly deleted: boolean;
+  readonly deletedLamport: number | null;
+  readonly deletedClient: string | null;
 }
 
 /** Local batch of tree ops helper for tests and specialised callers. */
