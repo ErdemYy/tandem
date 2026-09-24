@@ -105,6 +105,64 @@ export interface Member {
   readonly role: Role;
 }
 
+// -------------------------------------------------------------------- v2 workspaces
+
+export interface WorkspaceSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly role: Role;
+  readonly ownerName: string;
+  readonly updatedAt: string;
+}
+
+export interface WorkspaceFileSummary {
+  readonly id: string;
+  readonly path: string;
+  readonly language: string | null;
+  readonly opCounter: number;
+}
+
+/** A comment on a range of a file. Same anchor shape as v1, just file-scoped. */
+export interface WorkspaceComment {
+  readonly id: string;
+  readonly fileId: string;
+  readonly body: string;
+  readonly anchor: CommentAnchor;
+  readonly quoted: string;
+  readonly createdAt: string;
+  readonly resolved: boolean;
+  readonly authorId: string;
+  readonly authorName: string;
+}
+
+export interface WorkspaceVersionFile {
+  readonly fileId: string;
+  readonly path: string;
+  readonly language: string | null;
+  readonly text: string;
+  readonly versionVector: Record<string, number>;
+}
+
+export interface WorkspaceVersionSnapshot {
+  readonly files: readonly WorkspaceVersionFile[];
+}
+
+/** A version listing row: metadata plus a summed size, without the snapshot. */
+export interface WorkspaceVersionSummary {
+  readonly id: string;
+  readonly label: string | null;
+  readonly createdAt: string;
+  readonly createdBy: string | null;
+  readonly size: number;
+}
+
+export interface WorkspaceVersion {
+  readonly id: string;
+  readonly label: string | null;
+  readonly createdAt: string;
+  readonly snapshot: WorkspaceVersionSnapshot;
+}
+
 export const api = {
   register: (email: string, password: string, displayName: string) =>
     request<Me>('POST', '/auth/register', { email, password, displayName }),
@@ -156,4 +214,65 @@ export const api = {
    */
   wsTicket: (docId: string) =>
     request<{ ticket: string; role: Role }>('POST', '/ws-ticket', { docId }),
+
+  // ---------------------------------------------------------------- v2 workspaces
+
+  listWorkspaces: () => request<WorkspaceSummary[]>('GET', '/workspaces'),
+  createWorkspace: (title?: string) =>
+    request<{ id: string; title: string; role: Role }>(
+      'POST',
+      '/workspaces',
+      title === undefined ? {} : { title },
+    ),
+  getWorkspace: (id: string) =>
+    request<{ id: string; title: string; role: Role }>('GET', `/workspaces/${id}`),
+  renameWorkspace: (id: string, title: string) =>
+    request<{ id: string; title: string }>('PATCH', `/workspaces/${id}`, { title }),
+  deleteWorkspace: (id: string) => request<void>('DELETE', `/workspaces/${id}`),
+
+  listWorkspaceFiles: (id: string) =>
+    request<WorkspaceFileSummary[]>('GET', `/workspaces/${id}/files`),
+
+  listWorkspaceMembers: (id: string) => request<Member[]>('GET', `/workspaces/${id}/members`),
+  addWorkspaceMember: (id: string, email: string, role: 'editor' | 'viewer') =>
+    request<{ userId: string; role: Role }>('POST', `/workspaces/${id}/members`, { email, role }),
+  setWorkspaceMemberRole: (id: string, userId: string, role: Role) =>
+    request<{ userId: string; role: Role }>('PUT', `/workspaces/${id}/members/${userId}`, {
+      role,
+    }),
+  removeWorkspaceMember: (id: string, userId: string) =>
+    request<void>('DELETE', `/workspaces/${id}/members/${userId}`),
+
+  createWorkspaceShareLink: (id: string, role: 'editor' | 'viewer') =>
+    request<{ token: string; role: Role }>('POST', `/workspaces/${id}/share-links`, { role }),
+  acceptWorkspaceShareLink: (token: string) =>
+    request<{ workspaceId: string; role: Role }>('POST', `/workspace-share/${token}/accept`),
+
+  listWorkspaceComments: (id: string, fileId: string) =>
+    request<WorkspaceComment[]>('GET', `/workspaces/${id}/files/${fileId}/comments`),
+  createWorkspaceComment: (
+    id: string,
+    fileId: string,
+    input: { body: string; anchor: CommentAnchor; quoted: string },
+  ) => request<WorkspaceComment>('POST', `/workspaces/${id}/files/${fileId}/comments`, input),
+  setWorkspaceCommentResolved: (id: string, fileId: string, commentId: string, resolved: boolean) =>
+    request<{ ok: true }>('PATCH', `/workspaces/${id}/files/${fileId}/comments/${commentId}`, {
+      resolved,
+    }),
+  deleteWorkspaceComment: (id: string, fileId: string, commentId: string) =>
+    request<{ ok: true }>('DELETE', `/workspaces/${id}/files/${fileId}/comments/${commentId}`),
+
+  listWorkspaceVersions: (id: string) =>
+    request<WorkspaceVersionSummary[]>('GET', `/workspaces/${id}/versions`),
+  getWorkspaceVersion: (id: string, versionId: string) =>
+    request<WorkspaceVersion>('GET', `/workspaces/${id}/versions/${versionId}`),
+  createWorkspaceVersion: (id: string, label: string | null) =>
+    request<{ created: boolean; id?: string }>('POST', `/workspaces/${id}/versions`, { label }),
+
+  /**
+   * A workspace WebSocket ticket. Same rule as v1: single use and short-lived, so
+   * this is called again on every reconnection rather than cached.
+   */
+  wsTicketWorkspace: (workspaceId: string) =>
+    request<{ ticket: string; role: Role }>('POST', '/ws-ticket-workspace', { workspaceId }),
 };
