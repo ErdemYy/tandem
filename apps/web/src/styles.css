@@ -2421,6 +2421,149 @@ kbd {
 
 .ws-editor .cm-editor {
   height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ws-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.ws-editor .cm-scroller {
+  font-family: var(--font-mono);
+  overflow-x: auto;
+}
+
+.ws-editor .cm-content {
+  caret-color: var(--accent);
+  padding: 8px 0 40px;
+}
+
+.ws-editor .cm-gutters {
+  background: var(--bg);
+  color: var(--muted);
+  border-right: 1px solid var(--border);
+  padding-right: 6px;
+  user-select: none;
+}
+
+.ws-editor .cm-lineNumbers .cm-gutterElement {
+  padding: 0 8px 0 12px;
+  min-width: 32px;
+  text-align: right;
+  color: var(--muted);
+}
+
+.ws-editor .cm-activeLine {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.ws-editor .cm-activeLineGutter {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--fg-strong);
+}
+
+.ws-editor .cm-foldGutter .cm-gutterElement {
+  padding: 0 2px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ws-editor .cm-foldGutter .cm-gutterElement:hover {
+  color: var(--fg-strong);
+}
+
+.ws-editor .cm-matchingBracket,
+.ws-editor .cm-nonmatchingBracket {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+
+.ws-editor .cm-selectionBackground,
+.ws-editor .cm-focused .cm-selectionBackground,
+.ws-editor .cm-line ::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}
+
+.ws-editor .cm-selectionMatch {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.ws-editor .cm-cursor {
+  border-left-color: var(--accent);
+  border-left-width: 2px;
+}
+
+.ws-editor .cm-panels {
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border-bottom: 1px solid var(--border);
+}
+
+.ws-editor .cm-panels input,
+.ws-editor .cm-panels button {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.ws-editor .cm-tooltip {
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.ws-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+
+/* Minimap — a scaled overview of the file, painted to <canvas>. */
+.ws-editor .cm-editor {
+  position: relative;
+}
+
+.cm-minimap {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 90px;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  z-index: 3;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cm-minimap-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0.7;
+}
+
+.cm-minimap-viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+
+/* Leave room on the right so long lines don't hide under the minimap. */
+.ws-editor .cm-scroller {
+  padding-right: 90px;
 }
 
 .ws-editor-empty {

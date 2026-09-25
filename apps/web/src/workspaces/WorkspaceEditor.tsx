@@ -1,11 +1,32 @@
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
+import {
+  bracketMatching,
+  defaultHighlightStyle,
+  foldGutter,
+  foldKeymap,
+  indentOnInput,
+  syntaxHighlighting,
+} from '@codemirror/language';
+import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
-import { EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view';
+import {
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  placeholder,
+  rectangularSelection,
+} from '@codemirror/view';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 
 import type { Patch, SequenceDoc } from '@tandem/crdt';
@@ -13,6 +34,7 @@ import type { AwarenessStateV2 } from '@tandem/protocol';
 
 import type { Me } from '../api/client.js';
 import { applyRemotePatches, collab, setEditable } from '../editor/collab.js';
+import { minimap } from '../editor/minimap.js';
 import {
   colorFor,
   refsToSelection,
@@ -138,13 +160,40 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
         state: EditorState.create({
           doc: doc.toString(),
           extensions: [
+            // Gutter and viewport chrome — the "this is a code editor" look.
             lineNumbers(),
+            highlightActiveLineGutter(),
+            foldGutter(),
+            highlightActiveLine(),
+            highlightSelectionMatches(),
+            highlightSpecialChars(),
+            drawSelection(),
+            dropCursor(),
+            rectangularSelection(),
+
+            // Language behaviour: colored tokens, auto-indent on newline, matched
+            // brackets and bracket close, single-line completion popup.
+            syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+            bracketMatching(),
+            closeBrackets(),
+            indentOnInput(),
+            autocompletion(),
+            search({ top: true }),
+
             placeholder('Empty file — start typing.'),
             EditorView.contentAttributes.of({ 'aria-label': 'File contents' }),
             history(),
-            keymap.of([...defaultKeymap, ...historyKeymap]),
+            keymap.of([
+              ...closeBracketsKeymap,
+              ...defaultKeymap,
+              ...historyKeymap,
+              ...searchKeymap,
+              ...foldKeymap,
+              indentWithTab,
+            ]),
             languageCompartment.of(languageExtension(language)),
             EditorView.lineWrapping,
+            minimap(),
             peerCursors(),
             commentHighlights(),
             collab({
