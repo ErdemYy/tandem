@@ -277,6 +277,93 @@ describe('Workspace — file snapshots and updates', () => {
     expect(h.fileChanges).toEqual([{ fileId: 'file-a', patches: [] }]);
   });
 
+  it('reconciles local unacked ops when a fresh file.snapshot arrives (Tur 5c)', async () => {
+    // Offline-edit scenario: client had a doc, typed while the socket was
+    // down (or before it came up), reconnects, server sends a fresh
+    // snapshot. The old behaviour blindly replaced the local doc and lost
+    // those keystrokes. The fix merges them in.
+    const h = harness();
+    (await h.connect()).open();
+    h.syncWith();
+
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'hello'),
+    });
+
+    // Simulate an offline edit by mutating the local doc directly, the way
+    // the CRDT itself sees a keystroke that never made it over the wire.
+    const localDoc = h.workspace.docFor('file-a');
+    expect(localDoc).not.toBeNull();
+    localDoc!.insert(5, ' offline');
+    expect(localDoc!.toString()).toBe('hello offline');
+
+    // Server has advanced independently — a peer typed too.
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'hello server'),
+    });
+
+    // Both edits survive. Exact interleaving is up to the RGA, but the
+    // local words and the server's addition are both in the merged text.
+    const merged = h.workspace.docFor('file-a');
+    const text = merged?.toString() ?? '';
+    expect(text).toContain('offline');
+    expect(text).toContain('server');
+    expect(text.startsWith('hello')).toBe(true);
+  });
+
+  it('re-sends the reconciled offline ops to the server as file.update', async () => {
+    // Round-trip check for the same fix: reconciled local ops have to reach
+    // the server, or the local doc stays diverged until the next keystroke.
+    const h = harness();
+    (await h.connect()).open();
+    h.syncWith();
+
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'hi'),
+    });
+
+    h.workspace.docFor('file-a')!.insert(2, ' offline');
+    const before = h.socket().ofType('file.update').length;
+
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'hi again'),
+    });
+
+    const sent = h.socket().ofType('file.update');
+    expect(sent.length).toBeGreaterThan(before);
+    const last = sent[sent.length - 1];
+    expect(last?.fileId).toBe('file-a');
+    // The insert carries our clientId, not "seed" — the reconciled update is
+    // strictly local ops that were missing from the incoming snapshot.
+    expect(last?.update.inserts.some((op) => op.id.client === 'alice')).toBe(true);
+  });
+
+  it('leaves the snapshot path alone when there is no existing doc to reconcile', async () => {
+    // A fresh openFile — first-ever snapshot for this file — must not try to
+    // reconcile against nothing.
+    const h = harness();
+    (await h.connect()).open();
+    h.syncWith();
+
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'first'),
+    });
+
+    expect(h.workspace.docFor('file-a')?.toString()).toBe('first');
+    // No extra file.update messages: nothing to reconcile.
+    expect(h.socket().ofType('file.update')).toHaveLength(0);
+  });
+
   it('applies a remote file.update to the open doc and reports patches', async () => {
     const h = harness();
     (await h.connect()).open();

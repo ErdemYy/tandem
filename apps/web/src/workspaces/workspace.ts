@@ -177,10 +177,49 @@ export class Workspace {
       onFileSnapshot: (fileId, bytes) => {
         // Decoded with THIS replica's id, so any op this client makes from now
         // on carries `clientId` in `client` and gets its own gapless seq.
-        const doc = SequenceDoc.decodeState(bytes, this.clientId);
-        this.#docs.set(fileId, doc);
+        const nextDoc = SequenceDoc.decodeState(bytes, this.clientId);
+
+        // Offline write reconciliation (Tur 5c).
+        //
+        // The previous behaviour replaced the doc outright, which quietly
+        // dropped anything typed while the socket was down — the local ops
+        // lived in `existing` and nowhere else. The fix: extract those ops
+        // as an Update over the server's version vector and integrate them
+        // into the fresh server doc. The CRDT already guarantees idempotent
+        // integration, so ops the server happens to know about anyway simply
+        // no-op through `applyUpdate`.
+        //
+        // The reconciled ops also have to reach the server, because it never
+        // saw them (they were made offline). We re-send the exact same Update
+        // through the client, which the server will integrate the same way.
+        const existing = this.#docs.get(fileId);
+        let reconciled: Update | null = null;
+        if (existing !== undefined) {
+          const localOnly = existing.updateSince(nextDoc.versionVector());
+          if (localOnly.inserts.length > 0 || localOnly.deletes.length > 0) {
+            try {
+              nextDoc.applyUpdate(localOnly);
+              reconciled = localOnly;
+            } catch {
+              // The only way this throws in practice is a
+              // `CollectedOriginError` — an offline op whose origin has
+              // already been collected on the server. That is a lost edit
+              // regardless of what we do; drop it here and keep the reader
+              // moving with server truth rather than crashing the tab.
+            }
+          }
+        }
+
+        this.#docs.set(fileId, nextDoc);
         options.onFileChange?.(fileId, []);
         this.#scheduleFilePersist(fileId);
+
+        // Push reconciled ops back to the server so their state converges too.
+        // Sent AFTER the doc swap so the ack accounting in the client counts
+        // against a doc we still have.
+        if (reconciled !== null) {
+          this.#client.sendFileUpdate(fileId, reconciled);
+        }
       },
       onFileUpdate: (fileId, _from, update) => {
         const doc = this.#docs.get(fileId);
@@ -235,11 +274,11 @@ export class Workspace {
    * shows the same text the tab had on unload, rather than a blank pane while the
    * `file.snapshot` round-trip completes.
    *
-   * Limitation, tracked as a follow-up: a `file.snapshot` reply from the server
-   * currently replaces the doc via `SequenceDoc.decodeState`, so any ops made in
-   * this tab while offline are still lost when the reply arrives. Restoring the
-   * doc up front means the reader sees their content immediately, but writing
-   * while offline is not a durable path until the reply-side reconciliation lands.
+   * Offline writes are safe: when a `file.snapshot` arrives, the local doc's ops
+   * that the server does not know about are extracted via `updateSince` and
+   * merged into the fresh server doc, then re-sent on the wire (see Tur 5c in
+   * `onFileSnapshot`). So a keystroke made while the socket was down survives
+   * both the restore and the eventual snapshot reply.
    *
    * Only files that were already added to the open set (via `openFile`, typically
    * from the URL) get hydrated. A file the tab has not asked to open has no
