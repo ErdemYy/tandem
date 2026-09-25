@@ -2671,6 +2671,164 @@ kbd {
   font-size: 13px;
 }
 
+/* Breadcrumbs — the folder trail above the editor. */
+.ws-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  min-height: 22px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.ws-breadcrumbs-empty {
+  border-bottom-color: transparent;
+}
+
+.ws-breadcrumbs-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ws-breadcrumbs-sep {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.ws-breadcrumbs-folder {
+  color: var(--muted);
+}
+
+.ws-breadcrumbs-file {
+  color: var(--fg-strong);
+  font-weight: 500;
+}
+
+/* Welcome view — "no file open" pane. */
+.ws-welcome {
+  display: grid;
+  place-items: center;
+  padding: 32px 16px;
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.ws-welcome-inner {
+  width: 100%;
+  max-width: 720px;
+  display: grid;
+  gap: 32px;
+}
+
+.ws-welcome-head {
+  text-align: center;
+}
+
+.ws-welcome-title {
+  margin: 0 0 6px;
+  font-size: 24px;
+  color: var(--fg-strong);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.ws-welcome-sub {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.ws-welcome-grid {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.ws-welcome-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--bg-elevated);
+}
+
+.ws-welcome-card h2 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ws-welcome-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.ws-welcome-card button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-welcome-card button:hover {
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+
+.ws-welcome-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+
+.ws-welcome-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-welcome-empty {
+  font-size: 12px;
+  margin: 0;
+}
+
+.ws-welcome-foot {
+  text-align: center;
+  color: var(--muted);
+  font-size: 11px;
+  padding-top: 4px;
+}
+
 /* Agent panel — right rail. */
 .ws-agent {
   display: grid;

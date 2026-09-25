@@ -10,10 +10,12 @@ import { navigate, replaceUrl } from '../routing.js';
 import { ThemeToggle } from '../theme/theme.js';
 import { ActivityBar, type ActivityView } from '../workspaces/ActivityBar.js';
 import { AgentPanel } from '../workspaces/AgentPanel.js';
+import { Breadcrumbs } from '../workspaces/Breadcrumbs.js';
 import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
 import { CommentPanel, type PendingSelection } from '../workspaces/CommentPanel.js';
 import { Explorer } from '../workspaces/Explorer.js';
 import { MenuBar, type MenuGroup } from '../workspaces/MenuBar.js';
+import { WelcomeView } from '../workspaces/WelcomeView.js';
 import { ShareDialog } from '../workspaces/ShareDialog.js';
 import { StatusBar } from '../workspaces/StatusBar.js';
 import { TabBar } from '../workspaces/TabBar.js';
@@ -787,6 +789,7 @@ export function WorkspacePage({
             onSelect={openFile}
             onClose={closeFile}
           />
+          <Breadcrumbs file={activeFile ?? null} />
           {activeFileId !== null && activeHasDoc && workspaceRef.current !== null ? (
             <WorkspaceEditor
               ref={editorRef}
@@ -798,11 +801,24 @@ export function WorkspacePage({
               me={me}
               peers={peers}
             />
+          ) : activeFileId === null ? (
+            <WelcomeView
+              workspaceTitle={title}
+              recentFiles={files}
+              canEdit={canEdit}
+              onOpen={openFile}
+              onNewFile={() => {
+                const path = prompt('Path for the new file (e.g. /src/index.ts)');
+                if (path === null) return;
+                createFile(path);
+              }}
+              onOpenPalette={() => {
+                setPaletteOpen(true);
+              }}
+            />
           ) : (
             <div className="ws-editor-empty" data-testid="editor-empty">
-              {activeFileId === null
-                ? 'Pick a file from the sidebar or press ⌘K / Ctrl+K.'
-                : 'Loading file…'}
+              Loading file…
             </div>
           )}
         </section>
