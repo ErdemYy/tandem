@@ -349,6 +349,89 @@ describe('Workspace — file snapshots and updates', () => {
     expect(h.store.entries.has(key)).toBe(true);
   });
 
+  it('overwriteOpenFile replaces text, sends the deltas, and emits patches to the editor', async () => {
+    const h = harness();
+    (await h.connect()).open();
+    h.syncWith();
+    h.workspace.openFile('file-a');
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'old text'),
+    });
+    // Draining the file changes reported so far so the assertion focuses on
+    // what overwriteOpenFile fires.
+    const before = h.fileChanges.length;
+
+    h.workspace.overwriteOpenFile('file-a', 'brand new');
+
+    expect(h.workspace.docFor('file-a')?.toString()).toBe('brand new');
+
+    // Two file.update messages: the delete-all, then the insert.
+    const sends = h.socket().ofType('file.update');
+    expect(sends).toHaveLength(2);
+    expect(sends[0]?.update.deletes.length).toBeGreaterThan(0);
+    expect(sends[1]?.update.inserts.length).toBeGreaterThan(0);
+
+    // Editor-facing patches describe the visible substitution, so the bound
+    // view can catch up without inspecting the doc directly.
+    const after = h.fileChanges.slice(before);
+    expect(after).toHaveLength(1);
+    expect(after[0]?.fileId).toBe('file-a');
+    expect(after[0]?.patches).toEqual([
+      { type: 'delete', index: 0, length: 'old text'.length },
+      { type: 'insert', index: 0, text: 'brand new' },
+    ]);
+  });
+
+  it('overwriteOpenFile on empty text just deletes and emits one patch', async () => {
+    const h = harness();
+    (await h.connect()).open();
+    h.syncWith();
+    h.workspace.openFile('file-a');
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'was here'),
+    });
+    const before = h.fileChanges.length;
+
+    h.workspace.overwriteOpenFile('file-a', '');
+
+    expect(h.workspace.docFor('file-a')?.toString()).toBe('');
+    expect(h.socket().ofType('file.update')).toHaveLength(1);
+    const after = h.fileChanges.slice(before);
+    expect(after).toHaveLength(1);
+    expect(after[0]?.patches).toEqual([{ type: 'delete', index: 0, length: 'was here'.length }]);
+  });
+
+  it('overwriteOpenFile on an empty doc just inserts', async () => {
+    const h = harness();
+    (await h.connect()).open();
+    h.syncWith();
+    h.workspace.openFile('file-a');
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', ''),
+    });
+    const before = h.fileChanges.length;
+
+    h.workspace.overwriteOpenFile('file-a', 'hello');
+
+    expect(h.workspace.docFor('file-a')?.toString()).toBe('hello');
+    expect(h.socket().ofType('file.update')).toHaveLength(1);
+    const after = h.fileChanges.slice(before);
+    expect(after[0]?.patches).toEqual([{ type: 'insert', index: 0, text: 'hello' }]);
+  });
+
+  it('overwriteOpenFile throws when the file is not open', async () => {
+    const h = harness();
+    (await h.connect()).open();
+    h.syncWith();
+    expect(() => h.workspace.overwriteOpenFile('file-a', 'x')).toThrow(/not open/);
+  });
+
   it('closeFile drops the doc and its persistence handle', async () => {
     const h = harness();
     (await h.connect()).open();

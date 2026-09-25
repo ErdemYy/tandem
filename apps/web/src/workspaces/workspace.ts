@@ -367,6 +367,41 @@ export class Workspace {
     this.#scheduleFilePersist(fileId);
   }
 
+  /**
+   * Replace the entire contents of an open file with `text`, as one local edit
+   * that is sent over the wire.
+   *
+   * Used by the Versions panel to restore a single file to how it looked in a
+   * saved snapshot. The delete + insert is applied as ordinary local ops, so the
+   * CRDT semantics stay identical to a user typing the change — every peer
+   * converges through the usual update stream, and the file's history is
+   * preserved rather than being replaced by a black box "restore" operation.
+   *
+   * Throws when the file is not open, because there is nowhere to apply the
+   * edit; the caller opens the file first and waits for `onFileChange` with an
+   * empty patch list.
+   */
+  overwriteOpenFile(fileId: string, text: string): void {
+    const doc = this.#requireDoc(fileId);
+    const length = doc.toString().length;
+    const patches: Patch[] = [];
+    if (length > 0) {
+      const del = doc.delete(0, length);
+      this.#client.sendFileUpdate(fileId, del);
+      patches.push({ type: 'delete', index: 0, length });
+    }
+    if (text.length > 0) {
+      const ins = doc.insert(0, text);
+      this.#client.sendFileUpdate(fileId, ins);
+      patches.push({ type: 'insert', index: 0, text });
+    }
+    // The doc mutated in place, but the bound editor view does not know about
+    // it — it only listens for patches through `onFileChange`. Emit the
+    // equivalent patch list so the visible text updates in the same tick.
+    if (patches.length > 0) this.#options.onFileChange?.(fileId, patches);
+    this.#scheduleFilePersist(fileId);
+  }
+
   // -------------------------------------------------------------- tree
 
   /**

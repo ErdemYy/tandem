@@ -3,3 +3,5 @@ dist/
 coverage/
 pnpm-lock.yaml
 docs/PROJECT_PLAN.md
+# Verbatim upstream from VoltAgent/awesome-design-md (MIT). Do not reformat.
+docs/design-refs/*.md

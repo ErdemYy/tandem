@@ -14,6 +14,7 @@ import { Explorer } from '../workspaces/Explorer.js';
 import { ShareDialog } from '../workspaces/ShareDialog.js';
 import { StatusBar } from '../workspaces/StatusBar.js';
 import { TabBar } from '../workspaces/TabBar.js';
+import { VersionPanel } from '../workspaces/VersionPanel.js';
 import { WorkspaceEditor, type WorkspaceEditorHandle } from '../workspaces/WorkspaceEditor.js';
 import type { ConnectionStatus } from '../workspaces/client.js';
 import { anchorForSelection, resolveAnchor } from '../workspaces/comments/anchors.js';
@@ -62,7 +63,7 @@ export function WorkspacePage({
   const [error, setError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [showingComments, setShowingComments] = useState(false);
+  const [sidePanel, setSidePanel] = useState<'comments' | 'versions' | null>(null);
   const [pendingComment, setPendingComment] = useState<PendingSelection | null>(null);
   /**
    * Where each comment currently sits, or null when its anchor no longer resolves.
@@ -413,7 +414,7 @@ export function WorkspacePage({
    * a word at random.
    */
   function openComments(): void {
-    setShowingComments(true);
+    setSidePanel('comments');
 
     const workspace = workspaceRef.current;
     const editor = editorRef.current;
@@ -429,6 +430,14 @@ export function WorkspacePage({
     const text = editor.getText() ?? '';
     setPendingComment({ anchor, quoted: text.slice(selection.from, selection.to) });
   }
+
+  const restoreIntoActiveFile = useCallback((fileId: string, text: string) => {
+    const workspace = workspaceRef.current;
+    if (workspace === null) return;
+    // The panel already asked the reader to confirm. The workspace applies this
+    // as an ordinary local edit; the collab loop pushes it to every peer.
+    workspace.overwriteOpenFile(fileId, text);
+  }, []);
 
   // -------------------------------------------------------------- render
   const canEdit = role !== null && role !== 'viewer';
@@ -490,6 +499,28 @@ export function WorkspacePage({
               Comment
             </button>
           )}
+          <button
+            type="button"
+            className="icon-btn"
+            title="Versions"
+            data-testid="open-versions"
+            onClick={() => {
+              setSidePanel((current) => (current === 'versions' ? null : 'versions'));
+            }}
+          >
+            <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+              <circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path
+                d="M10 6v4l2.5 1.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            Versions
+          </button>
           <button
             type="button"
             className="icon-btn"
@@ -630,7 +661,7 @@ export function WorkspacePage({
         />
       )}
 
-      {showingComments && activeFileId !== null && (
+      {sidePanel === 'comments' && activeFileId !== null && (
         <CommentPanel
           workspaceId={workspaceId}
           fileId={activeFileId}
@@ -649,8 +680,24 @@ export function WorkspacePage({
           }}
           onChanged={placeAll}
           onClose={() => {
-            setShowingComments(false);
+            setSidePanel(null);
             setPendingComment(null);
+          }}
+        />
+      )}
+
+      {sidePanel === 'versions' && (
+        <VersionPanel
+          workspaceId={workspaceId}
+          canEdit={canEdit}
+          activeTarget={
+            activeFileId !== null && activeFile !== null && activeFile !== undefined
+              ? { fileId: activeFileId, path: activeFile.path }
+              : null
+          }
+          onRestore={restoreIntoActiveFile}
+          onClose={() => {
+            setSidePanel(null);
           }}
         />
       )}
