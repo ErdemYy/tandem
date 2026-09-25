@@ -20,6 +20,12 @@ import {
   type PeerCursor,
 } from '../presence/anchors.js';
 import { peerCursors, showPeerCursors } from '../presence/cursors.js';
+import {
+  commentHighlights,
+  highlightComment,
+  showCommentRanges,
+  type CommentRange,
+} from './comments/highlights.js';
 import type { Workspace } from './workspace.js';
 
 /**
@@ -51,6 +57,19 @@ export interface WorkspaceEditorHandle {
   applyPatches(patches: readonly Patch[]): void;
   /** Focus the editor — used after a tab click or command-palette selection. */
   focus(): void;
+  /** Read the current selection range from the view; `null` when there is nothing to read. */
+  getSelection(): { from: number; to: number } | null;
+  /** Read the current file's text — the commenter needs it to store the quote. */
+  getText(): string | null;
+  /**
+   * Move the caret to `range` and scroll it into view. Used when the reader clicks
+   * "Show" on a comment.
+   */
+  jumpTo(range: { from: number; to: number }): void;
+  /** Update the ranges drawn under commented text. */
+  showRanges(ranges: readonly CommentRange[]): void;
+  /** Highlight one comment's range as active, or clear the highlight (`null`). */
+  highlight(commentId: string | null): void;
 }
 
 const languageCompartment = new Compartment();
@@ -75,6 +94,35 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
         focus: () => {
           viewRef.current?.focus();
         },
+        getSelection: () => {
+          const view = viewRef.current;
+          if (view === null) return null;
+          const { from, to } = view.state.selection.main;
+          return { from, to };
+        },
+        getText: () => {
+          const view = viewRef.current;
+          return view === null ? null : view.state.doc.toString();
+        },
+        jumpTo: (range) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          view.dispatch({
+            selection: { anchor: range.from, head: range.to },
+            scrollIntoView: true,
+          });
+          view.focus();
+        },
+        showRanges: (ranges) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          showCommentRanges(view, ranges);
+        },
+        highlight: (commentId) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          highlightComment(view, commentId);
+        },
       }),
       [],
     );
@@ -98,6 +146,7 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
             languageCompartment.of(languageExtension(language)),
             EditorView.lineWrapping,
             peerCursors(),
+            commentHighlights(),
             collab({
               doc,
               onLocalUpdate: (update) => {

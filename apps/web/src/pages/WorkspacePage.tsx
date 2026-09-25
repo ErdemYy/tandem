@@ -3,18 +3,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileSummary } from '@tandem/crdt';
 import type { AwarenessStateV2, Role } from '@tandem/protocol';
 
-import { api, type Me } from '../api/client.js';
+import { api, type Me, type WorkspaceComment } from '../api/client.js';
 import { acquireReplicaLease, type ReplicaLease } from '../offline/replica-lease.js';
 import { indexedDbStore } from '../offline/store.js';
 import { navigate, replaceUrl } from '../routing.js';
 import { ThemeToggle } from '../theme/theme.js';
 import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
+import { CommentPanel, type PendingSelection } from '../workspaces/CommentPanel.js';
 import { Explorer } from '../workspaces/Explorer.js';
 import { ShareDialog } from '../workspaces/ShareDialog.js';
 import { StatusBar } from '../workspaces/StatusBar.js';
 import { TabBar } from '../workspaces/TabBar.js';
 import { WorkspaceEditor, type WorkspaceEditorHandle } from '../workspaces/WorkspaceEditor.js';
 import type { ConnectionStatus } from '../workspaces/client.js';
+import { anchorForSelection, resolveAnchor } from '../workspaces/comments/anchors.js';
 import { languageFromPath } from '../workspaces/paths.js';
 import { Workspace } from '../workspaces/workspace.js';
 
@@ -60,6 +62,16 @@ export function WorkspacePage({
   const [error, setError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [showingComments, setShowingComments] = useState(false);
+  const [pendingComment, setPendingComment] = useState<PendingSelection | null>(null);
+  /**
+   * Where each comment currently sits, or null when its anchor no longer resolves.
+   * Keyed by comment id. Recomputed from the active file's replica whenever an
+   * edit or a refresh moves things around.
+   */
+  const [placements, setPlacements] = useState<Map<string, { from: number; to: number } | null>>(
+    () => new Map(),
+  );
 
   const workspaceRef = useRef<Workspace | null>(null);
   const editorRef = useRef<WorkspaceEditorHandle | null>(null);
@@ -206,6 +218,14 @@ export function WorkspacePage({
   useEffect(() => {
     replaceUrl({ name: 'workspace', id: workspaceId, fileId: activeFileId });
   }, [workspaceId, activeFileId]);
+
+  // A pending draft and per-comment placements refer to positions in a specific
+  // file's replica. Switching files invalidates both; the panel's next refresh
+  // will resolve the new file's comments and repopulate.
+  useEffect(() => {
+    setPendingComment(null);
+    setPlacements(new Map());
+  }, [activeFileId]);
 
   // Cmd/Ctrl+K opens the palette. Also ? to open shortcuts is not there yet — the
   // shell is intentionally sparse for now.
@@ -355,6 +375,61 @@ export function WorkspacePage({
     return out;
   }, [files, activeFileId, role, createFile, closeFile, deleteFile, openFile]);
 
+  // -------------------------------------------------------------- comments
+  /**
+   * Recompute where each comment currently sits in the active file, and push the
+   * ranges down to the editor so it can draw them. Called after a fetch, and
+   * whenever the active file changes.
+   */
+  const placeAll = useCallback(
+    (comments: readonly WorkspaceComment[]) => {
+      const workspace = workspaceRef.current;
+      if (workspace === null || activeFileId === null) return;
+      const doc = workspace.docFor(activeFileId);
+      if (doc === null) return;
+
+      const next = new Map<string, { from: number; to: number } | null>();
+      for (const comment of comments) next.set(comment.id, resolveAnchor(doc, comment.anchor));
+      setPlacements(next);
+
+      const editor = editorRef.current;
+      if (editor === null) return;
+      editor.showRanges(
+        comments.flatMap((comment) => {
+          const range = next.get(comment.id);
+          return range === null || range === undefined
+            ? []
+            : [{ id: comment.id, from: range.from, to: range.to, resolved: comment.resolved }];
+        }),
+      );
+    },
+    [activeFileId],
+  );
+
+  /**
+   * Open the comment panel, starting a draft when there is something selected in
+   * the editor. Reading existing comments must not require selecting anything
+   * first — that shape means the reader cannot see a thread without highlighting
+   * a word at random.
+   */
+  function openComments(): void {
+    setShowingComments(true);
+
+    const workspace = workspaceRef.current;
+    const editor = editorRef.current;
+    if (workspace === null || activeFileId === null || editor === null) return;
+    const doc = workspace.docFor(activeFileId);
+    if (doc === null) return;
+
+    const selection = editor.getSelection();
+    if (selection === null || selection.from === selection.to) return;
+
+    const anchor = anchorForSelection(doc, selection.from, selection.to);
+    if (anchor === null) return;
+    const text = editor.getText() ?? '';
+    setPendingComment({ anchor, quoted: text.slice(selection.from, selection.to) });
+  }
+
   // -------------------------------------------------------------- render
   const canEdit = role !== null && role !== 'viewer';
   const activeFile = activeFileId === null ? null : files.find((f) => f.id === activeFileId);
@@ -395,6 +470,26 @@ export function WorkspacePage({
           </span>
         </div>
         <div className="ws-topbar-right">
+          {activeFileId !== null && (
+            <button
+              type="button"
+              className="icon-btn"
+              title="Comments (opens the panel and starts a draft when text is selected)"
+              data-testid="open-comments"
+              onClick={openComments}
+            >
+              <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+                <path
+                  d="M3.5 5.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H8l-3.5 3v-3H5.5a2 2 0 0 1-2-2v-6z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              Comment
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"
@@ -531,6 +626,31 @@ export function WorkspacePage({
           workspaceId={workspaceId}
           onClose={() => {
             setSharing(false);
+          }}
+        />
+      )}
+
+      {showingComments && activeFileId !== null && (
+        <CommentPanel
+          workspaceId={workspaceId}
+          fileId={activeFileId}
+          currentUserId={me.id}
+          isOwner={role === 'owner'}
+          pending={pendingComment}
+          placements={placements}
+          onClearPending={() => {
+            setPendingComment(null);
+          }}
+          onHover={(id) => {
+            editorRef.current?.highlight(id);
+          }}
+          onJump={(range) => {
+            editorRef.current?.jumpTo(range);
+          }}
+          onChanged={placeAll}
+          onClose={() => {
+            setShowingComments(false);
+            setPendingComment(null);
           }}
         />
       )}
