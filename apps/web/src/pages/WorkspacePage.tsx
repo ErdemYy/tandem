@@ -13,6 +13,7 @@ import { AgentPanel } from '../workspaces/AgentPanel.js';
 import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
 import { CommentPanel, type PendingSelection } from '../workspaces/CommentPanel.js';
 import { Explorer } from '../workspaces/Explorer.js';
+import { MenuBar, type MenuGroup } from '../workspaces/MenuBar.js';
 import { ShareDialog } from '../workspaces/ShareDialog.js';
 import { StatusBar } from '../workspaces/StatusBar.js';
 import { TabBar } from '../workspaces/TabBar.js';
@@ -445,6 +446,150 @@ export function WorkspacePage({
   // -------------------------------------------------------------- render
   const canEdit = role !== null && role !== 'viewer';
   const activeFile = activeFileId === null ? null : files.find((f) => f.id === activeFileId);
+
+  // Top menu bar — the same commands the palette carries, grouped in the
+  // usual IDE menus. Anything that would require a real backend the AI
+  // slice hasn't shipped yet is disabled rather than absent, so the shape
+  // of a real menu bar is visible from day one.
+  const menus: readonly MenuGroup[] = [
+    {
+      label: 'File',
+      items: [
+        {
+          kind: 'action',
+          label: 'New File…',
+          shortcut: 'Ctrl+N',
+          disabled: !canEdit,
+          run: () => {
+            const path = prompt('Path for the new file (e.g. /src/index.ts)');
+            if (path === null) return;
+            createFile(path);
+          },
+        },
+        { kind: 'separator' },
+        {
+          kind: 'action',
+          label: 'Close File',
+          shortcut: 'Ctrl+W',
+          disabled: activeFileId === null,
+          run: () => {
+            if (activeFileId !== null) closeFile(activeFileId);
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Delete File',
+          disabled: !canEdit || activeFile === null || activeFile === undefined,
+          run: () => {
+            if (activeFileId === null || activeFile === null || activeFile === undefined) return;
+            if (confirm(`Delete ${activeFile.path}?`)) deleteFile(activeFileId);
+          },
+        },
+        { kind: 'separator' },
+        {
+          kind: 'action',
+          label: 'Back to Workspaces',
+          run: () => {
+            navigate({ name: 'list' });
+          },
+        },
+      ],
+    },
+    {
+      label: 'Edit',
+      items: [
+        { kind: 'action', label: 'Undo', shortcut: 'Ctrl+Z', disabled: !canEdit, run: () => {
+          document.execCommand?.('undo');
+        } },
+        { kind: 'action', label: 'Redo', shortcut: 'Ctrl+Shift+Z', disabled: !canEdit, run: () => {
+          document.execCommand?.('redo');
+        } },
+        { kind: 'separator' },
+        {
+          kind: 'action',
+          label: 'Find in File',
+          shortcut: 'Ctrl+F',
+          disabled: activeFileId === null,
+          run: () => {
+            // The editor's search extension listens to Ctrl+F directly; this
+            // dispatches a synthetic key event so the menu path lands the
+            // reader in the same place.
+            const event = new KeyboardEvent('keydown', {
+              key: 'f',
+              ctrlKey: true,
+              bubbles: true,
+            });
+            document.querySelector('.ws-editor .cm-content')?.dispatchEvent(event);
+          },
+        },
+      ],
+    },
+    {
+      label: 'View',
+      items: [
+        {
+          kind: 'action',
+          label: agentOpen ? 'Hide Agent Panel' : 'Show Agent Panel',
+          run: () => {
+            setAgentOpen((open) => !open);
+          },
+        },
+        {
+          kind: 'action',
+          label: sidePanel === 'comments' ? 'Hide Comments' : 'Show Comments',
+          disabled: activeFileId === null,
+          run: openComments,
+        },
+        {
+          kind: 'action',
+          label: sidePanel === 'versions' ? 'Hide Versions' : 'Show Versions',
+          run: () => {
+            setSidePanel((current) => (current === 'versions' ? null : 'versions'));
+          },
+        },
+        { kind: 'separator' },
+        {
+          kind: 'action',
+          label: 'Command Palette…',
+          shortcut: 'Ctrl+K',
+          run: () => {
+            setPaletteOpen(true);
+          },
+        },
+      ],
+    },
+    {
+      label: 'Go',
+      items: [
+        {
+          kind: 'action',
+          label: 'Command Palette…',
+          shortcut: 'Ctrl+K',
+          run: () => {
+            setPaletteOpen(true);
+          },
+        },
+        ...files.slice(0, 8).map(
+          (file) =>
+            ({
+              kind: 'action',
+              label: `Go to ${file.path}`,
+              disabled: file.id === activeFileId,
+              run: () => {
+                openFile(file.id);
+              },
+            }) as const,
+        ),
+      ],
+    },
+    {
+      label: 'Help',
+      items: [
+        { kind: 'action', label: 'About Tandem…', disabled: true, run: () => undefined },
+        { kind: 'action', label: 'Documentation', disabled: true, run: () => undefined },
+      ],
+    },
+  ];
   const peerCount = Math.max(
     0,
     peers.size - (peers.has(workspaceRef.current?.clientId ?? '') ? 1 : 0),
@@ -455,6 +600,7 @@ export function WorkspacePage({
 
   return (
     <div className="workspace-page">
+      <MenuBar menus={menus} />
       <header className="ws-topbar">
         <div className="ws-topbar-left">
           <button

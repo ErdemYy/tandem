@@ -2064,10 +2064,103 @@ kbd {
  */
 .workspace-page {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto 1fr auto;
   height: 100vh;
   background: var(--bg);
   color: var(--fg);
+}
+
+/* Menu bar — VS Code-style top strip. */
+.ws-menubar {
+  display: flex;
+  align-items: stretch;
+  padding: 2px 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  gap: 2px;
+  user-select: none;
+}
+
+.ws-menubar-group {
+  position: relative;
+}
+
+.ws-menubar-btn {
+  background: none;
+  border: none;
+  color: var(--fg);
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font: inherit;
+  transition: background-color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-menubar-btn:hover,
+.ws-menubar-btn-open {
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+
+.ws-menubar-panel {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ws-menubar-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 5px 10px;
+  background: none;
+  border: none;
+  color: var(--fg);
+  font: inherit;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ws-menubar-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+
+.ws-menubar-item:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.55;
+}
+
+.ws-menubar-item-label {
+  flex: 1;
+}
+
+.ws-menubar-item-shortcut {
+  font-size: 10px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.ws-menubar-separator {
+  height: 1px;
+  background: var(--border);
+  margin: 3px 4px;
 }
 
 .ws-topbar {
