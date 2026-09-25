@@ -11,6 +11,7 @@ import { WorkspaceRoom } from './room.js';
 import { WorkspaceConnection, type WorkspaceAuthorisation } from './connection.js';
 import type { WorkspaceTicketStore } from './tickets.js';
 import type { Logger } from '../observability/logger.js';
+import { antiEntropyRepairs } from '../metrics/registry.js';
 
 /**
  * The v2 gateway (ADR-0017).
@@ -108,6 +109,7 @@ export class WorkspaceGateway {
         void room.repair().then(
           (repaired) => {
             if (repaired.tree > 0 || repaired.file > 0) {
+              antiEntropyRepairs.inc(repaired.tree + repaired.file);
               this.#log.info(
                 { workspaceId, ...repaired },
                 'workspace repaired after bus reconnect',
