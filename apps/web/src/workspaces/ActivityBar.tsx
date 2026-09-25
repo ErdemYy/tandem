@@ -1,14 +1,13 @@
 /**
  * The vertical activity bar down the left edge, VS Code / Antigravity shape.
  *
- * Explorer is the only wired action today. The others are intentional
- * placeholders — a real IDE draws them and dims the ones that do nothing yet
- * so the visual language of the shell is complete on day one. Rewiring them
- * (Search, Source control, Debug, Extensions) is a per-feature slice, not a
- * chrome slice.
+ * A real view switcher: click on Explorer / Search / Source Control / Run
+ * or Extensions to swap what the sidebar shows. Each view is wired to a
+ * real panel component (see `SearchPanel`, `SourceControlPanel`,
+ * `RunDebugPanel`, `ExtensionsPanel`) — no dim placeholder icons anymore.
  */
 
-export type ActivityView = 'explorer';
+export type ActivityView = 'explorer' | 'search' | 'scm' | 'run' | 'extensions';
 
 export interface ActivityBarProps {
   readonly active: ActivityView;
@@ -16,7 +15,7 @@ export interface ActivityBarProps {
 }
 
 interface Item {
-  readonly view: ActivityView | null;
+  readonly view: ActivityView;
   readonly label: string;
   readonly icon: React.ReactElement;
 }
@@ -24,28 +23,27 @@ interface Item {
 export function ActivityBar({ active, onSelect }: ActivityBarProps): React.ReactElement {
   const items: Item[] = [
     { view: 'explorer', label: 'Explorer', icon: <ExplorerIcon /> },
-    { view: null, label: 'Search (coming soon)', icon: <SearchIcon /> },
-    { view: null, label: 'Source control (coming soon)', icon: <BranchIcon /> },
-    { view: null, label: 'Run and debug (coming soon)', icon: <DebugIcon /> },
-    { view: null, label: 'Extensions (coming soon)', icon: <ExtensionsIcon /> },
+    { view: 'search', label: 'Search', icon: <SearchIcon /> },
+    { view: 'scm', label: 'Source control', icon: <BranchIcon /> },
+    { view: 'run', label: 'Run and debug', icon: <DebugIcon /> },
+    { view: 'extensions', label: 'Extensions', icon: <ExtensionsIcon /> },
   ];
 
   return (
     <nav className="ws-activitybar" aria-label="Activity bar">
-      {items.map((item, index) => {
-        const isActive = item.view !== null && item.view === active;
-        const isDisabled = item.view === null;
+      {items.map((item) => {
+        const isActive = item.view === active;
         return (
           <button
-            key={index}
+            key={item.view}
             type="button"
-            className={`ws-activitybar-item${isActive ? ' ws-activitybar-item-active' : ''}${isDisabled ? ' ws-activitybar-item-disabled' : ''}`}
+            className={`ws-activitybar-item${isActive ? ' ws-activitybar-item-active' : ''}`}
             title={item.label}
             aria-label={item.label}
             aria-pressed={isActive}
-            disabled={isDisabled}
+            data-testid={`activity-${item.view}`}
             onClick={() => {
-              if (item.view !== null) onSelect(item.view);
+              onSelect(item.view);
             }}
           >
             {item.icon}

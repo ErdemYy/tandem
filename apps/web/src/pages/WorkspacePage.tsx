@@ -14,7 +14,11 @@ import { Breadcrumbs } from '../workspaces/Breadcrumbs.js';
 import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
 import { CommentPanel, type PendingSelection } from '../workspaces/CommentPanel.js';
 import { Explorer } from '../workspaces/Explorer.js';
+import { ExtensionsPanel } from '../workspaces/ExtensionsPanel.js';
 import { MenuBar, type MenuGroup } from '../workspaces/MenuBar.js';
+import { RunDebugPanel } from '../workspaces/RunDebugPanel.js';
+import { SearchPanel } from '../workspaces/SearchPanel.js';
+import { SourceControlPanel } from '../workspaces/SourceControlPanel.js';
 import { WelcomeView } from '../workspaces/WelcomeView.js';
 import { ShareDialog } from '../workspaces/ShareDialog.js';
 import { StatusBar } from '../workspaces/StatusBar.js';
@@ -70,6 +74,7 @@ export function WorkspacePage({
   const [sharing, setSharing] = useState(false);
   const [sidePanel, setSidePanel] = useState<'comments' | 'versions' | null>(null);
   const [agentOpen, setAgentOpen] = useState(true);
+  const [activityView, setActivityView] = useState<ActivityView>('explorer');
   const [pendingComment, setPendingComment] = useState<PendingSelection | null>(null);
   /**
    * Where each comment currently sits, or null when its anchor no longer resolves.
@@ -449,10 +454,27 @@ export function WorkspacePage({
   const canEdit = role !== null && role !== 'viewer';
   const activeFile = activeFileId === null ? null : files.find((f) => f.id === activeFileId);
 
-  // Top menu bar — the same commands the palette carries, grouped in the
-  // usual IDE menus. Anything that would require a real backend the AI
-  // slice hasn't shipped yet is disabled rather than absent, so the shape
-  // of a real menu bar is visible from day one.
+  // Top menu bar — the full VS Code layout: File / Edit / Selection / View /
+  // Go / Run / Terminal / Help. Every item either wires to a real handler
+  // this page already has, or dims itself when the backing feature has not
+  // landed yet, so the shape of a real IDE menu bar is visible from day one.
+  function newFilePrompt(): void {
+    const path = prompt('Path for the new file (e.g. /src/index.ts)');
+    if (path === null) return;
+    createFile(path);
+  }
+  function dispatchEditorKey(key: string, opts: { ctrl?: boolean; shift?: boolean } = {}): void {
+    const target = document.querySelector('.ws-editor .cm-content');
+    if (target === null) return;
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        ctrlKey: opts.ctrl ?? false,
+        shiftKey: opts.shift ?? false,
+        bubbles: true,
+      }),
+    );
+  }
   const menus: readonly MenuGroup[] = [
     {
       label: 'File',
@@ -462,16 +484,127 @@ export function WorkspacePage({
           label: 'New File…',
           shortcut: 'Ctrl+N',
           disabled: !canEdit,
+          run: newFilePrompt,
+        },
+        {
+          kind: 'action',
+          label: 'New Window',
+          shortcut: 'Ctrl+Shift+N',
           run: () => {
-            const path = prompt('Path for the new file (e.g. /src/index.ts)');
-            if (path === null) return;
-            createFile(path);
+            window.open(location.href, '_blank');
           },
         },
         { kind: 'separator' },
         {
           kind: 'action',
-          label: 'Close File',
+          label: 'Open File…',
+          shortcut: 'Ctrl+O',
+          run: () => {
+            setPaletteOpen(true);
+          },
+        },
+        {
+          kind: 'submenu',
+          label: 'Open Recent',
+          items:
+            files.length === 0
+              ? [{ kind: 'action', label: '(no files yet)', disabled: true, run: () => undefined }]
+              : files.slice(0, 10).map(
+                  (file) =>
+                    ({
+                      kind: 'action',
+                      label: file.path,
+                      run: () => {
+                        openFile(file.id);
+                      },
+                    }) as const,
+                ),
+        },
+        { kind: 'separator' },
+        {
+          kind: 'action',
+          label: 'Save',
+          shortcut: 'Ctrl+S',
+          disabled: activeFileId === null,
+          run: () => {
+            // Tandem persists on every keystroke through the CRDT; the file
+            // is safe on disk before the reader can lift a finger from the
+            // key. Save is here for muscle memory — nothing to do.
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Save All',
+          shortcut: 'Ctrl+K S',
+          disabled: openFileIds.length === 0,
+          run: () => {
+            // Same as Save: the CRDT auto-persists everything.
+          },
+        },
+        { kind: 'separator' },
+        {
+          kind: 'submenu',
+          label: 'Share',
+          disabled: role !== 'owner',
+          items: [
+            {
+              kind: 'action',
+              label: 'Open Share Dialog…',
+              run: () => {
+                setSharing(true);
+              },
+            },
+            {
+              kind: 'action',
+              label: 'Copy Workspace URL',
+              run: () => {
+                void navigator.clipboard.writeText(location.href).catch(() => undefined);
+              },
+            },
+          ],
+        },
+        {
+          kind: 'submenu',
+          label: 'Preferences',
+          items: [
+            {
+              kind: 'action',
+              label: 'Toggle Agent Panel',
+              run: () => {
+                setAgentOpen((open) => !open);
+              },
+            },
+            {
+              kind: 'action',
+              label: 'Toggle Comments Panel',
+              disabled: activeFileId === null,
+              run: openComments,
+            },
+            {
+              kind: 'action',
+              label: 'Toggle Versions Panel',
+              run: () => {
+                setSidePanel((current) => (current === 'versions' ? null : 'versions'));
+              },
+            },
+          ],
+        },
+        { kind: 'separator' },
+        {
+          kind: 'action',
+          label: 'Revert File',
+          disabled: activeFileId === null,
+          run: () => {
+            if (confirm('Revert unsynced local edits on this file?')) {
+              // A soft revert: reload the page keeps the URL. IndexedDB will
+              // re-hydrate from the last snapshot the workspace persisted.
+              location.reload();
+            }
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Close Editor',
           shortcut: 'Ctrl+W',
           disabled: activeFileId === null,
           run: () => {
@@ -480,19 +613,29 @@ export function WorkspacePage({
         },
         {
           kind: 'action',
-          label: 'Delete File',
+          label: 'Delete File…',
           disabled: !canEdit || activeFile === null || activeFile === undefined,
           run: () => {
             if (activeFileId === null || activeFile === null || activeFile === undefined) return;
             if (confirm(`Delete ${activeFile.path}?`)) deleteFile(activeFileId);
           },
         },
+        {
+          kind: 'action',
+          label: 'Close Workspace',
+          shortcut: 'Ctrl+K F',
+          run: () => {
+            navigate({ name: 'list' });
+          },
+        },
         { kind: 'separator' },
         {
           kind: 'action',
-          label: 'Back to Workspaces',
+          label: 'Sign Out',
           run: () => {
-            navigate({ name: 'list' });
+            void api.logout().finally(() => {
+              location.href = '/';
+            });
           },
         },
       ],
@@ -500,11 +643,33 @@ export function WorkspacePage({
     {
       label: 'Edit',
       items: [
-        { kind: 'action', label: 'Undo', shortcut: 'Ctrl+Z', disabled: !canEdit, run: () => {
-          document.execCommand?.('undo');
+        {
+          kind: 'action',
+          label: 'Undo',
+          shortcut: 'Ctrl+Z',
+          disabled: !canEdit,
+          run: () => {
+            dispatchEditorKey('z', { ctrl: true });
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Redo',
+          shortcut: 'Ctrl+Shift+Z',
+          disabled: !canEdit,
+          run: () => {
+            dispatchEditorKey('z', { ctrl: true, shift: true });
+          },
+        },
+        { kind: 'separator' },
+        { kind: 'action', label: 'Cut', shortcut: 'Ctrl+X', disabled: !canEdit, run: () => {
+          document.execCommand?.('cut');
         } },
-        { kind: 'action', label: 'Redo', shortcut: 'Ctrl+Shift+Z', disabled: !canEdit, run: () => {
-          document.execCommand?.('redo');
+        { kind: 'action', label: 'Copy', shortcut: 'Ctrl+C', run: () => {
+          document.execCommand?.('copy');
+        } },
+        { kind: 'action', label: 'Paste', shortcut: 'Ctrl+V', disabled: !canEdit, run: () => {
+          document.execCommand?.('paste');
         } },
         { kind: 'separator' },
         {
@@ -513,17 +678,32 @@ export function WorkspacePage({
           shortcut: 'Ctrl+F',
           disabled: activeFileId === null,
           run: () => {
-            // The editor's search extension listens to Ctrl+F directly; this
-            // dispatches a synthetic key event so the menu path lands the
-            // reader in the same place.
-            const event = new KeyboardEvent('keydown', {
-              key: 'f',
-              ctrlKey: true,
-              bubbles: true,
-            });
-            document.querySelector('.ws-editor .cm-content')?.dispatchEvent(event);
+            dispatchEditorKey('f', { ctrl: true });
           },
         },
+        {
+          kind: 'action',
+          label: 'Find in Workspace…',
+          shortcut: 'Ctrl+Shift+F',
+          run: () => {
+            setActivityView('search');
+          },
+        },
+      ],
+    },
+    {
+      label: 'Selection',
+      items: [
+        { kind: 'action', label: 'Select All', shortcut: 'Ctrl+A', disabled: activeFileId === null, run: () => {
+          dispatchEditorKey('a', { ctrl: true });
+        } },
+        { kind: 'action', label: 'Expand Selection', shortcut: 'Alt+Shift+Right', disabled: true, run: () => undefined },
+        { kind: 'action', label: 'Shrink Selection', shortcut: 'Alt+Shift+Left', disabled: true, run: () => undefined },
+        { kind: 'separator' },
+        { kind: 'action', label: 'Copy Line Up', shortcut: 'Alt+Shift+Up', disabled: true, run: () => undefined },
+        { kind: 'action', label: 'Copy Line Down', shortcut: 'Alt+Shift+Down', disabled: true, run: () => undefined },
+        { kind: 'action', label: 'Move Line Up', shortcut: 'Alt+Up', disabled: true, run: () => undefined },
+        { kind: 'action', label: 'Move Line Down', shortcut: 'Alt+Down', disabled: true, run: () => undefined },
       ],
     },
     {
@@ -531,33 +711,42 @@ export function WorkspacePage({
       items: [
         {
           kind: 'action',
-          label: agentOpen ? 'Hide Agent Panel' : 'Show Agent Panel',
-          run: () => {
-            setAgentOpen((open) => !open);
-          },
-        },
-        {
-          kind: 'action',
-          label: sidePanel === 'comments' ? 'Hide Comments' : 'Show Comments',
-          disabled: activeFileId === null,
-          run: openComments,
-        },
-        {
-          kind: 'action',
-          label: sidePanel === 'versions' ? 'Hide Versions' : 'Show Versions',
-          run: () => {
-            setSidePanel((current) => (current === 'versions' ? null : 'versions'));
-          },
-        },
-        { kind: 'separator' },
-        {
-          kind: 'action',
           label: 'Command Palette…',
           shortcut: 'Ctrl+K',
           run: () => {
             setPaletteOpen(true);
           },
         },
+        { kind: 'separator' },
+        {
+          kind: 'submenu',
+          label: 'Appearance',
+          items: [
+            { kind: 'action', label: agentOpen ? 'Hide Agent Panel' : 'Show Agent Panel', run: () => {
+              setAgentOpen((open) => !open);
+            } },
+            { kind: 'action', label: sidePanel === 'comments' ? 'Hide Comments' : 'Show Comments', disabled: activeFileId === null, run: openComments },
+            { kind: 'action', label: sidePanel === 'versions' ? 'Hide Versions' : 'Show Versions', run: () => {
+              setSidePanel((current) => (current === 'versions' ? null : 'versions'));
+            } },
+          ],
+        },
+        { kind: 'separator' },
+        { kind: 'action', label: 'Explorer', shortcut: 'Ctrl+Shift+E', run: () => {
+          setActivityView('explorer');
+        } },
+        { kind: 'action', label: 'Search', shortcut: 'Ctrl+Shift+F', run: () => {
+          setActivityView('search');
+        } },
+        { kind: 'action', label: 'Source Control', shortcut: 'Ctrl+Shift+G', run: () => {
+          setActivityView('scm');
+        } },
+        { kind: 'action', label: 'Run and Debug', shortcut: 'Ctrl+Shift+D', run: () => {
+          setActivityView('run');
+        } },
+        { kind: 'action', label: 'Extensions', shortcut: 'Ctrl+Shift+X', run: () => {
+          setActivityView('extensions');
+        } },
       ],
     },
     {
@@ -565,30 +754,93 @@ export function WorkspacePage({
       items: [
         {
           kind: 'action',
-          label: 'Command Palette…',
-          shortcut: 'Ctrl+K',
+          label: 'Go to File…',
+          shortcut: 'Ctrl+P',
           run: () => {
             setPaletteOpen(true);
           },
         },
-        ...files.slice(0, 8).map(
-          (file) =>
-            ({
-              kind: 'action',
-              label: `Go to ${file.path}`,
-              disabled: file.id === activeFileId,
-              run: () => {
-                openFile(file.id);
-              },
-            }) as const,
-        ),
+        { kind: 'action', label: 'Go to Symbol…', shortcut: 'Ctrl+Shift+O', disabled: true, run: () => undefined },
+        { kind: 'action', label: 'Go to Line…', shortcut: 'Ctrl+G', disabled: true, run: () => undefined },
+        { kind: 'separator' },
+        {
+          kind: 'submenu',
+          label: 'Recent Files',
+          items:
+            files.length === 0
+              ? [{ kind: 'action', label: '(no files yet)', disabled: true, run: () => undefined }]
+              : files.slice(0, 10).map(
+                  (file) =>
+                    ({
+                      kind: 'action',
+                      label: file.path,
+                      disabled: file.id === activeFileId,
+                      run: () => {
+                        openFile(file.id);
+                      },
+                    }) as const,
+                ),
+        },
+        { kind: 'separator' },
+        { kind: 'action', label: 'Back to Workspaces', run: () => {
+          navigate({ name: 'list' });
+        } },
+      ],
+    },
+    {
+      label: 'Run',
+      items: [
+        { kind: 'action', label: 'Start Debugging', shortcut: 'F5', disabled: true, run: () => undefined },
+        { kind: 'action', label: 'Run Without Debugging', shortcut: 'Ctrl+F5', disabled: true, run: () => undefined },
+        { kind: 'separator' },
+        { kind: 'action', label: 'Open Run and Debug', shortcut: 'Ctrl+Shift+D', run: () => {
+          setActivityView('run');
+        } },
+      ],
+    },
+    {
+      label: 'Terminal',
+      items: [
+        { kind: 'action', label: 'New Terminal', shortcut: 'Ctrl+`', disabled: true, run: () => undefined },
+        { kind: 'action', label: 'Split Terminal', disabled: true, run: () => undefined },
+        { kind: 'separator' },
+        { kind: 'action', label: 'Kill Terminal', disabled: true, run: () => undefined },
       ],
     },
     {
       label: 'Help',
       items: [
-        { kind: 'action', label: 'About Tandem…', disabled: true, run: () => undefined },
-        { kind: 'action', label: 'Documentation', disabled: true, run: () => undefined },
+        {
+          kind: 'action',
+          label: 'Welcome',
+          run: () => {
+            if (activeFileId !== null) closeFile(activeFileId);
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Keyboard Shortcuts',
+          run: () => {
+            setPaletteOpen(true);
+          },
+        },
+        { kind: 'separator' },
+        {
+          kind: 'action',
+          label: 'View Source on GitHub',
+          run: () => {
+            window.open('https://github.com/ErdemYy/tandem', '_blank');
+          },
+        },
+        { kind: 'action', label: 'Report Issue', disabled: true, run: () => undefined },
+        { kind: 'separator' },
+        {
+          kind: 'action',
+          label: 'About Tandem…',
+          run: () => {
+            alert('Tandem — a real-time collaborative editor on a hand-written RGA sequence CRDT.');
+          },
+        },
       ],
     },
   ];
@@ -769,17 +1021,39 @@ export function WorkspacePage({
       )}
 
       <div className={`ws-body${agentOpen ? ' ws-body-with-agent' : ''}`}>
-        <ActivityBar active={'explorer' satisfies ActivityView} onSelect={() => undefined} />
+        <ActivityBar active={activityView} onSelect={setActivityView} />
 
-        <Explorer
-          files={files}
-          activeFileId={activeFileId}
-          canEdit={canEdit}
-          onOpen={openFile}
-          onCreate={createFile}
-          onRename={renameFile}
-          onDelete={deleteFile}
-        />
+        {activityView === 'explorer' && (
+          <Explorer
+            files={files}
+            activeFileId={activeFileId}
+            canEdit={canEdit}
+            onOpen={openFile}
+            onCreate={createFile}
+            onRename={renameFile}
+            onDelete={deleteFile}
+          />
+        )}
+        {activityView === 'search' && (
+          <SearchPanel
+            workspace={workspaceRef.current}
+            files={files}
+            onOpen={(fileId) => {
+              openFile(fileId);
+            }}
+          />
+        )}
+        {activityView === 'scm' && (
+          <SourceControlPanel
+            files={files}
+            pending={pending}
+            onOpenVersions={() => {
+              setSidePanel('versions');
+            }}
+          />
+        )}
+        {activityView === 'run' && <RunDebugPanel />}
+        {activityView === 'extensions' && <ExtensionsPanel />}
 
         <section className="ws-editor-column">
           <TabBar
