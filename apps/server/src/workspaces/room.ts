@@ -577,6 +577,53 @@ export class WorkspaceRoom {
     for (const member of this.#members) member.sendTreeUpdate(this.#replicaId, ops);
   }
 
+  /**
+   * Anti-entropy repair (ADR-0007): pulls anything the bus may have dropped.
+   *
+   * Called by the gateway when the bus reconnects. Postgres is authoritative for
+   * both tree ops and file ops, so a room that missed broadcasts can catch up by
+   * reading forward from its own cursors. Applied ops fan out to local members
+   * exactly like a bus-borne broadcast — clients on this instance see them
+   * arrive as ordinary `tree.update`/`file.update` messages. Re-application is
+   * idempotent at the CRDT layer, so an op we have already seen is a cheap no-op.
+   *
+   * Returns the number of ops re-applied, split by kind, for the counter the
+   * gateway keeps.
+   */
+  async repair(): Promise<{ tree: number; file: number }> {
+    let treeApplied = 0;
+    let fileApplied = 0;
+
+    const treeOps = await this.#deps.repository.readTreeOpsSince(
+      this.workspaceId,
+      this.#lastTreeCounter,
+    );
+    if (treeOps.length > 0) {
+      const lastCounter = treeOps[treeOps.length - 1]!.opCounter;
+      this.applyRemoteTreeOps(
+        treeOps.map((op) => op.payload),
+        lastCounter,
+      );
+      treeApplied = treeOps.length;
+    }
+
+    for (const [fileId, slot] of this.#files) {
+      const { update, lastOpCounter } = await this.#deps.store.operationsSince(
+        fileId,
+        slot.lastOpCounter,
+      );
+      if (update.inserts.length === 0 && update.deletes.length === 0) continue;
+      // `applyRemoteFileOps` handles idempotence via the CRDT and fans out to
+      // openers; it leaves `slot.lastOpCounter` alone, so we advance it here so
+      // the next repair does not re-scan the same rows.
+      this.applyRemoteFileOps(fileId, update, lastOpCounter);
+      slot.lastOpCounter = Math.max(slot.lastOpCounter, lastOpCounter);
+      fileApplied += update.inserts.length + update.deletes.length;
+    }
+
+    return { tree: treeApplied, file: fileApplied };
+  }
+
   /** Dispatch entry for a subscriber inside the gateway. */
   applyBroadcast(message: WorkspaceBroadcast): void {
     if (message.instanceId === this.#options.instanceId) return;

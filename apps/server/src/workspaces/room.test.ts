@@ -541,3 +541,81 @@ describe('WorkspaceRoom — snapshotAll', () => {
     expect(loaded.doc.toString()).toBe('x');
   });
 });
+
+// ------------------------------------------------------------------- repair
+
+describe('WorkspaceRoom — repair (anti-entropy)', () => {
+  it('catches tree ops the bus never delivered and fans them out', async () => {
+    // Simulate two instances sharing a workspace. Rig-b's room misses the
+    // broadcast for a tree op that rig-a persisted (Redis was down); repair
+    // must pull it from Postgres.
+    const w = await newWorkspace();
+    const rigB = await room(w);
+    const bob = new FakeMember('B');
+    rigB.join(bob);
+
+    // Rig-a's write goes straight through the repository — no bus involved.
+    const fid = randomUUID();
+    await repo.applyTreeOps(w, 'alice', [
+      {
+        t: 'file.create',
+        id: fid,
+        path: '/missed.ts',
+        language: null,
+        lamport: 1,
+        client: 'alice',
+      },
+    ]);
+
+    expect(rigB.syncSnapshot().files).toHaveLength(0);
+    expect(bob.sent.treeUpdate).toHaveLength(0);
+
+    const repaired = await rigB.repair();
+    expect(repaired.tree).toBe(1);
+    expect(rigB.syncSnapshot().files.map((f) => f.id)).toEqual([fid]);
+    expect(bob.sent.treeUpdate).toHaveLength(1);
+    expect(bob.sent.treeUpdate[0]?.ops[0]?.t).toBe('file.create');
+  });
+
+  it('catches file ops for loaded files and fans them out to openers only', async () => {
+    const w = await newWorkspace();
+    const rigB = await room(w);
+    const bob = new FakeMember('B');
+    const carol = new FakeMember('C');
+    rigB.join(bob);
+    rigB.join(carol);
+    const fid = await seedFile(rigB, w, 'alice', '/hot.ts');
+    await rigB.openFile(bob, fid);
+    // Carol never opens the file.
+
+    // Rig-a persisted an op directly. Bus dropped it. Repair must pull it in.
+    const authorDoc = new Doc('alice');
+    await store.persist(w, fid, authorDoc.insert(0, 'hello'));
+
+    // Drain any incidental fanout from opening.
+    const bobBefore = bob.sent.fileUpdate.length;
+    const carolBefore = carol.sent.fileUpdate.length;
+
+    const repaired = await rigB.repair();
+    expect(repaired.file).toBeGreaterThan(0);
+    expect(bob.sent.fileUpdate.length - bobBefore).toBeGreaterThan(0);
+    expect(carol.sent.fileUpdate.length - carolBefore).toBe(0);
+    expect(rigB.docFor(fid)?.toString()).toBe('hello');
+  });
+
+  it('is idempotent: a repeat repair does nothing when nothing was missed', async () => {
+    const w = await newWorkspace();
+    const rigB = await room(w);
+    const bob = new FakeMember('B');
+    rigB.join(bob);
+    await seedFile(rigB, w, 'alice', '/quiet.ts');
+
+    const first = await rigB.repair();
+    expect(first.tree).toBe(0); // seedFile already advanced this room's cursor.
+    const treeBefore = bob.sent.treeUpdate.length;
+    const second = await rigB.repair();
+    expect(second.tree).toBe(0);
+    expect(second.file).toBe(0);
+    expect(bob.sent.treeUpdate.length).toBe(treeBefore);
+  });
+});

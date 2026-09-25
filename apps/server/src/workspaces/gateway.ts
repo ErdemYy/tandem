@@ -100,6 +100,25 @@ export class WorkspaceGateway {
 
     this.#bus.onReconnect(() => {
       this.#log.warn({ rooms: this.#rooms.size }, 'workspace bus reconnected');
+      // Anti-entropy: any op we missed while the bus was down is still in
+      // Postgres. Ask every loaded room to catch up from its own cursor. Fire
+      // and forget — a failure logs and moves on rather than blocking the
+      // subscriber callback ioredis is running us on.
+      for (const [workspaceId, room] of this.#rooms) {
+        void room.repair().then(
+          (repaired) => {
+            if (repaired.tree > 0 || repaired.file > 0) {
+              this.#log.info(
+                { workspaceId, ...repaired },
+                'workspace repaired after bus reconnect',
+              );
+            }
+          },
+          (error: unknown) => {
+            this.#log.error({ err: error, workspaceId }, 'workspace repair failed');
+          },
+        );
+      }
     });
 
     this.#sweeper = setInterval(() => {
