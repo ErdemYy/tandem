@@ -2103,8 +2103,58 @@ kbd {
 
 .ws-body {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 48px 260px 1fr;
   min-height: 0;
+}
+
+/* Activity bar — VS Code / Antigravity's leftmost rail. */
+.ws-activitybar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px 0;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+
+.ws-activitybar-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  position: relative;
+  transition: color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-activitybar-item:hover:not(:disabled) {
+  color: var(--fg-strong);
+}
+
+.ws-activitybar-item-active {
+  color: var(--fg-strong);
+}
+
+.ws-activitybar-item-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+}
+
+.ws-activitybar-item-disabled {
+  color: var(--muted);
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* Explorer */
@@ -2161,6 +2211,44 @@ kbd {
   padding: 4px 0;
 }
 
+.ws-explorer-tree {
+  padding: 4px 0 8px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.ws-explorer-row-folder {
+  color: var(--fg-strong);
+}
+
+.ws-explorer-folder-btn {
+  gap: 4px;
+}
+
+.ws-explorer-folder-icon {
+  color: var(--accent);
+  flex: none;
+}
+
+.ws-explorer-chevron {
+  color: var(--muted);
+  transition: transform var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+  flex: none;
+}
+
+.ws-explorer-chevron-open {
+  transform: rotate(90deg);
+}
+
+/* Filler that keeps file rows visually aligned under the folder chevron. */
+.ws-explorer-chevron-spacer {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+
 .ws-explorer-row {
   display: flex;
   align-items: center;
@@ -2206,13 +2294,14 @@ kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   flex: none;
 }
 

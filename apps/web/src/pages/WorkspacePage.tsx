@@ -8,6 +8,7 @@ import { acquireReplicaLease, type ReplicaLease } from '../offline/replica-lease
 import { indexedDbStore } from '../offline/store.js';
 import { navigate, replaceUrl } from '../routing.js';
 import { ThemeToggle } from '../theme/theme.js';
+import { ActivityBar, type ActivityView } from '../workspaces/ActivityBar.js';
 import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
 import { CommentPanel, type PendingSelection } from '../workspaces/CommentPanel.js';
 import { Explorer } from '../workspaces/Explorer.js';
@@ -597,6 +598,8 @@ export function WorkspacePage({
       )}
 
       <div className="ws-body">
+        <ActivityBar active={'explorer' satisfies ActivityView} onSelect={() => undefined} />
+
         <Explorer
           files={files}
           activeFileId={activeFileId}
