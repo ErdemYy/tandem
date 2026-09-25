@@ -63,6 +63,10 @@ Monorepo: pnpm workspaces. TypeScript everywhere (strict). Full plan: `docs/PROJ
   version must still pass `optimised.testkit.ts`, which drives it and v0 through the same
   script and requires identical output. Never "fix" a divergence by changing v0.
 - Ask before changing the CRDT algorithm, the wire protocol, or the DB schema after Phase 3.
+- Frontend work — any new page, dialog, panel or visible component in `apps/web` —
+  starts by reading `docs/design-refs/README.md` and the one reference file it names
+  for that surface. Pull palette/typography tokens from the reference into CSS
+  variables in `apps/web/src/styles.css`; do not hard-code hex values in components.
 
 ## Model routing
 

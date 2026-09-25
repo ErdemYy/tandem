@@ -35,3 +35,7 @@ $RECYCLE.BIN/
 *.log
 npm-debug.log*
 pnpm-debug.log*
+
+# Third-party design reference (VoltAgent/awesome-design-md, MIT). The curated
+# subset we actually use lives in docs/design-refs/ and is committed.
+/design-refs/
