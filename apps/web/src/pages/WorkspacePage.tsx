@@ -9,6 +9,7 @@ import { indexedDbStore } from '../offline/store.js';
 import { navigate, replaceUrl } from '../routing.js';
 import { ThemeToggle } from '../theme/theme.js';
 import { ActivityBar, type ActivityView } from '../workspaces/ActivityBar.js';
+import { AgentPanel } from '../workspaces/AgentPanel.js';
 import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
 import { CommentPanel, type PendingSelection } from '../workspaces/CommentPanel.js';
 import { Explorer } from '../workspaces/Explorer.js';
@@ -65,6 +66,7 @@ export function WorkspacePage({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [sidePanel, setSidePanel] = useState<'comments' | 'versions' | null>(null);
+  const [agentOpen, setAgentOpen] = useState(true);
   const [pendingComment, setPendingComment] = useState<PendingSelection | null>(null);
   /**
    * Where each comment currently sits, or null when its anchor no longer resolves.
@@ -546,6 +548,27 @@ export function WorkspacePage({
             </svg>
             Commands
           </button>
+          <button
+            type="button"
+            className={`icon-btn${agentOpen ? ' toggle-on' : ''}`}
+            title={agentOpen ? 'Hide agent panel' : 'Show agent panel'}
+            aria-pressed={agentOpen}
+            data-testid="toggle-agent"
+            onClick={() => {
+              setAgentOpen((open) => !open);
+            }}
+          >
+            <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+              <path
+                d="M10 3l1.9 4.2L16 9l-4.1 1.8L10 15l-1.9-4.2L4 9l4.1-1.8L10 3z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            </svg>
+            Agent
+          </button>
           {role === 'owner' && (
             <button
               type="button"
@@ -597,7 +620,7 @@ export function WorkspacePage({
         </p>
       )}
 
-      <div className="ws-body">
+      <div className={`ws-body${agentOpen ? ' ws-body-with-agent' : ''}`}>
         <ActivityBar active={'explorer' satisfies ActivityView} onSelect={() => undefined} />
 
         <Explorer
@@ -637,6 +660,15 @@ export function WorkspacePage({
             </div>
           )}
         </section>
+
+        {agentOpen && (
+          <AgentPanel
+            workspaceTitle={title}
+            onClose={() => {
+              setAgentOpen(false);
+            }}
+          />
+        )}
       </div>
 
       <StatusBar
