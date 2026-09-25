@@ -143,7 +143,7 @@ class WsClient {
   readonly #ws: WebSocket;
 
   constructor(port: number) {
-    this.#ws = new WebSocket(`ws://127.0.0.1:${String(port)}/ws2`);
+    this.#ws = new WebSocket(`ws://127.0.0.1:${String(port)}/ws`);
     this.#ws.on('message', (data, isBinary) => {
       if (isBinary) return;
       const parsed = parseServerMessageV2(textOf(data));

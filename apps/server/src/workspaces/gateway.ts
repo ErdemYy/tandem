@@ -65,7 +65,11 @@ export class WorkspaceGateway {
     this.#options = {
       roomIdleMs: 60_000,
       sweepIntervalMs: 30_000,
-      path: '/ws2',
+      // Tur 3e-2 renamed the wire path to `/ws`; the default followed. In
+      // production the caller runs in `noServer` mode and routes upgrades
+      // itself (see `app.ts`), so this default only matters for tests and
+      // one-off harnesses.
+      path: '/ws',
       bus: options.bus ?? nullWorkspaceBus(),
       noServer: false,
       ...options,

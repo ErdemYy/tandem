@@ -559,7 +559,11 @@ export class WorkspaceRoom {
 
     const openers = this.#openBy.get(fileId);
     if (openers === undefined) return;
-    for (const member of openers) member.sendFileUpdate(fileId, '', effective);
+    // `from` must be non-empty (protocol schema). Use this instance's own
+    // replica id — the update crossed the bus, so "some other server" is the
+    // most specific answer we have short of threading the origin clientId
+    // through the broadcast, which the single-instance path does not do either.
+    for (const member of openers) member.sendFileUpdate(fileId, this.#replicaId, effective);
   }
 
   /** Applies tree ops that arrived on the bus. */
@@ -567,7 +571,10 @@ export class WorkspaceRoom {
     for (const op of ops) this.#tree.apply(op);
     this.#lastTreeCounter = Math.max(this.#lastTreeCounter, lastTreeCounter);
     this.#lastActivity = Date.now();
-    for (const member of this.#members) member.sendTreeUpdate('', ops);
+    // Same reasoning as `applyRemoteFileOps`: `from` must be non-empty. The
+    // originating clientId isn't threaded through the broadcast; using this
+    // instance's replica id keeps the message valid on the wire.
+    for (const member of this.#members) member.sendTreeUpdate(this.#replicaId, ops);
   }
 
   /** Dispatch entry for a subscriber inside the gateway. */
