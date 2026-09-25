@@ -292,6 +292,48 @@ describe('WorkspaceConnection — tree ops', () => {
     expect(room.syncSnapshot().files.map((f) => f.id)).toEqual([fid]);
   });
 
+  it('serialises tree.update before a following file.open on the same connection', async () => {
+    // The gateway fires handleMessage without awaiting; a client that creates
+    // a file and then immediately opens it (which is exactly what the IDE shell
+    // does) would otherwise race — file.open could reach the room while
+    // tree.update was still integrating. The queue in WorkspaceConnection
+    // orders them.
+    const room = await newWorkspaceRoom();
+    const socket = new FakeSocket();
+    const conn = makeConnection(socket, room);
+    await conn.handleMessage(join('alice'));
+    socket.sent.length = 0;
+    const fid = randomUUID();
+
+    // Fire both without awaiting between them, the way the gateway does.
+    const p1 = conn.handleMessage(
+      encodeClientMessageV2({
+        t: 'tree.update',
+        mid: 7,
+        ops: [
+          {
+            t: 'file.create',
+            id: fid,
+            path: '/two.ts',
+            language: null,
+            lamport: 1,
+            client: 'alice',
+          },
+        ],
+      }),
+    );
+    const p2 = conn.handleMessage(encodeClientMessageV2({ t: 'file.open', fileId: fid }));
+
+    await p1;
+    await p2;
+
+    // The tree ack lands first (create integrated), then the file snapshot,
+    // never an error message in between.
+    expect(socket.messagesOfKind('tree.ack')[0]?.mid).toBe(7);
+    expect(socket.messagesOfKind('file.snapshot')[0]?.fileId).toBe(fid);
+    expect(socket.messagesOfKind('error')).toHaveLength(0);
+  });
+
   it('rejects a tree op with somebody else’s client id', async () => {
     const room = await newWorkspaceRoom();
     const socket = new FakeSocket();

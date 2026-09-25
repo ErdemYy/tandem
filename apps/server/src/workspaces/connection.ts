@@ -97,6 +97,17 @@ export class WorkspaceConnection implements WorkspaceRoomMember {
   #joining = false;
   /** Files this connection has open. Used to refuse `file.update` for the rest. */
   readonly #openFiles = new Set<string>();
+  /**
+   * Per-connection message queue.
+   *
+   * The gateway fires `handleMessage(raw)` without awaiting, so two messages the
+   * client sent back-to-back — e.g. `tree.update` followed by `file.open` for
+   * the just-created file — would otherwise race their async bodies. The client
+   * expects send order to be handling order (a keystroke after a create should
+   * not overtake it); chaining every new message onto this promise preserves
+   * that guarantee without forcing the gateway to await.
+   */
+  #queue: Promise<void> = Promise.resolve();
 
   constructor(socket: Socket, deps: WorkspaceConnectionDeps) {
     this.#socket = socket;
@@ -166,7 +177,21 @@ export class WorkspaceConnection implements WorkspaceRoomMember {
 
   // --------------------------------------------------------------------- messages
 
-  async handleMessage(raw: string): Promise<void> {
+  handleMessage(raw: string): Promise<void> {
+    // Serialise every message through `#queue` so send order is handling order.
+    // Rate-limit + parse happen inside the chained work — a message dropped for
+    // rate reasons still counts as "processed" for the queue's purposes.
+    const next = this.#queue.then(() => this.#processMessage(raw));
+    // Isolate the chain from a single failed message so the next one still
+    // runs; individual failures are already surfaced by `#processMessage`
+    // through `#fail`.
+    this.#queue = next.catch(() => {
+      /* swallowed: the failing message already reported itself */
+    });
+    return next;
+  }
+
+  async #processMessage(raw: string): Promise<void> {
     if (this.#closed) return;
 
     if (!this.#bucket.take(this.#now())) {
