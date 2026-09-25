@@ -195,7 +195,18 @@ export class Workspace {
         const existing = this.#docs.get(fileId);
         let reconciled: Update | null = null;
         if (existing !== undefined) {
-          const localOnly = existing.updateSince(nextDoc.versionVector());
+          const raw = existing.updateSince(nextDoc.versionVector());
+          // `updateSince` inserts are already filtered by the server's version
+          // vector, but deletes are the doc's full set (deletes do not advance
+          // the vv). To avoid replaying delete history the server already has,
+          // narrow the outgoing deletes to just this client's ranges — deletes
+          // from other peers arrived here by broadcast, so the server already
+          // integrated them or is expecting the peer's own reconciliation.
+          // See ADR-0018 follow-up 1.
+          const localOnly: Update = {
+            inserts: raw.inserts,
+            deletes: raw.deletes.filter((range) => range.client === this.clientId),
+          };
           if (localOnly.inserts.length > 0 || localOnly.deletes.length > 0) {
             try {
               nextDoc.applyUpdate(localOnly);

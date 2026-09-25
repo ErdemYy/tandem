@@ -346,6 +346,56 @@ describe('Workspace — file snapshots and updates', () => {
     expect(last?.update.inserts.some((op) => op.id.client === 'alice')).toBe(true);
   });
 
+  it('filters reconciled deletes to just this client (ADR-0018 follow-up 1)', async () => {
+    // A remote peer's delete ranges live in our local doc after broadcast.
+    // On reconnect we only want to push OUR own unacked deletes back, not
+    // replay the peer's history the server already integrated.
+    const h = harness();
+    (await h.connect()).open();
+    h.syncWith();
+
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'abcdef'),
+    });
+
+    // Simulate a remote peer's delete arriving via broadcast. Rebuild a bob
+    // doc from the same snapshot so his op ids match.
+    const bytes = new Uint8Array(Buffer.from(encodeSnapshotFor('seed', 'abcdef'), 'base64'));
+    const bobDoc = SequenceDoc.decodeState(bytes, 'bob');
+    const bobDelete = bobDoc.delete(0, 2);
+    h.socket().deliver({ t: 'file.update', fileId: 'file-a', from: 'bob', update: bobDelete });
+
+    // And an offline local edit (insert + delete) that server hasn't seen.
+    const local = h.workspace.docFor('file-a');
+    local!.insert(local!.toString().length, ' plus');
+    // Signature is (index, count): delete the trailing 's'.
+    local!.delete(local!.toString().length - 1, 1);
+
+    const before = h.socket().ofType('file.update').length;
+
+    // Fresh snapshot arrives. Reconciliation kicks in.
+    h.socket().deliver({
+      t: 'file.snapshot',
+      fileId: 'file-a',
+      snapshot: encodeSnapshotFor('seed', 'abcdef more'),
+    });
+
+    const sent = h.socket().ofType('file.update');
+    expect(sent.length).toBeGreaterThan(before);
+    // The reconciliation payload from THIS reconnect is the last update we
+    // sent; earlier ones (from the actual local edits, which drop while
+    // offline in production but are noise here) don't matter.
+    const reconciled = sent[sent.length - 1]?.update;
+    // Deletes in the reconciled payload are only our own.
+    for (const range of reconciled?.deletes ?? []) {
+      expect(range.client).toBe('alice');
+    }
+    // Bob's delete range is not in there, even though it lives in our doc.
+    expect((reconciled?.deletes ?? []).every((r) => r.client !== 'bob')).toBe(true);
+  });
+
   it('leaves the snapshot path alone when there is no existing doc to reconcile', async () => {
     // A fresh openFile — first-ever snapshot for this file — must not try to
     // reconcile against nothing.

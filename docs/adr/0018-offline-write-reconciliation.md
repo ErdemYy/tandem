@@ -93,8 +93,13 @@ truth instead of crashing the tab.
 
 **Follow-ups.**
 
-- Filter the reconciled `Update` to _just this client's_ delete ranges, so
-  reconnects do not resend history the server already has.
+- ~~Filter the reconciled `Update` to _just this client's_ delete ranges, so
+  reconnects do not resend history the server already has.~~ **Done.** The
+  handler now narrows outgoing deletes to ranges with
+  `client === this.clientId`; other peers' deletes stay in the local doc
+  and reach the server through their own owners' reconciliation on their
+  next reconnect. The insert side is already vv-filtered by `updateSince`
+  itself, so it needs no extra pass.
 - Consider a `file.reconcile.ack` (or reuse `file.ack`) to prove the server
   received the merged ops, so a persistent offline replica knows to stop
   resending them across sessions.
