@@ -4420,17 +4420,52 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
   background: var(--bg-elevated);
+  z-index: 2;
 }
 
 .ws-side-panel-head h2 {
   margin: 0;
   font-size: 14px;
   color: var(--fg-strong);
+  letter-spacing: -0.005em;
+}
+
+.ws-side-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ws-side-panel-title-mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ws-side-panel-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
 }
 
 .ws-side-panel-error {
@@ -4468,21 +4503,79 @@ kbd {
 .ws-comment-draft {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
 .ws-comment-draft textarea {
-  min-height: 60px;
-  padding: 6px 8px;
+  min-height: 68px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--bg);
   color: var(--fg);
   font-family: inherit;
   font-size: 12px;
   resize: vertical;
+  transition:
+    border-color var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    box-shadow var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-comment-draft textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.ws-comment-draft-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.ws-comment-btn-text {
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-comment-btn-text:hover {
+  color: var(--fg-strong);
+}
+
+.ws-comment-btn-accent {
+  padding: 5px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--accent-strong) 0%, var(--accent) 100%);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.15) inset,
+    0 4px 12px -6px color-mix(in srgb, var(--accent) 70%, transparent);
+  transition: filter var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-comment-btn-accent:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.ws-comment-btn-accent:disabled {
+  opacity: 0.55;
+  cursor: default;
+  box-shadow: none;
 }
 
 .ws-quoted {
@@ -4508,50 +4601,221 @@ kbd {
 }
 
 .ws-comment {
-  padding: 10px 14px;
+  position: relative;
+  padding: 12px 14px 10px 18px;
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  transition: background var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-comment::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 2px;
+  background: transparent;
+  border-radius: 0 2px 2px 0;
+  transition: background var(--motion-fast, 120ms) var(--ease-out-soft, ease);
 }
 
 .ws-comment:hover {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+}
+
+.ws-comment:hover::before {
+  background: var(--accent);
 }
 
 .ws-comment-resolved {
-  opacity: 0.6;
+  opacity: 0.65;
+}
+
+.ws-comment-resolved::before {
+  background: color-mix(in srgb, var(--ok) 55%, transparent);
 }
 
 .ws-comment-outdated .ws-quoted {
   border-left-color: var(--warn);
-  background: rgba(180, 83, 9, 0.1);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
+.ws-comment-outdated::before {
+  background: color-mix(in srgb, var(--warn) 60%, transparent);
+}
+
+/* Head: avatar + author-name/time stacked + badges on the right. */
 .ws-comment-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   color: var(--fg-strong);
 }
 
+.ws-comment-avatar {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+}
+
+.ws-comment-head-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ws-comment-head-body strong {
+  font-weight: 600;
+  color: var(--fg-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-comment-time {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ws-comment-head-badges {
+  display: inline-flex;
+  gap: 4px;
+  flex: none;
+}
+
 .ws-comment-badge {
   padding: 1px 6px;
-  border-radius: 8px;
-  background: var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
   color: var(--muted);
-  font-size: 10px;
+  font-size: 9px;
+  font-weight: 500;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
+}
+
+.ws-comment-badge.is-resolved {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+
+.ws-comment-badge.is-outdated {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
 .ws-comment-body {
   margin: 4px 0 0 0;
   font-size: 13px;
+  line-height: 1.5;
   color: var(--fg);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Action row: icon+label buttons, fade-in on hover / focus / when
+ * resolved (so the Reopen affordance is always visible). */
+.ws-comment-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-comment:hover .ws-comment-actions,
+.ws-comment:focus-within .ws-comment-actions,
+.ws-comment-resolved .ws-comment-actions {
+  opacity: 1;
+}
+
+.ws-comment-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    border-color var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    background var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-comment-action:hover {
+  color: var(--fg-strong);
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+.ws-comment-action.is-resolve:hover {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border-strong));
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+}
+
+.ws-comment-action.is-danger {
+  padding: 3px 6px;
+  margin-left: auto;
+}
+
+.ws-comment-action.is-danger:hover {
+  color: var(--off);
+  border-color: color-mix(in srgb, var(--off) 40%, var(--border-strong));
+  background: color-mix(in srgb, var(--off) 10%, transparent);
+}
+
+/* Empty state — accent-tinted mark + one-line copy. Matches the agent
+ * panel and dashboard empty-state pattern. */
+.ws-comment-empty {
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.ws-comment-empty-mark {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--accent-soft), transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.ws-comment-empty p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  max-width: 22rem;
 }
 
 /* Range decorations in the editor */

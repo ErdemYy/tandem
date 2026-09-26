@@ -120,7 +120,23 @@ export function CommentPanel({
   return (
     <aside className="ws-side-panel" data-testid="comment-panel" aria-label="Comments">
       <header className="ws-side-panel-head">
-        <h2>Comments</h2>
+        <div className="ws-side-panel-title">
+          <span className="ws-side-panel-title-mark" aria-hidden>
+            <svg viewBox="0 0 16 16" width="12" height="12">
+              <path
+                d="M2 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7l-3 3v-3H4a2 2 0 0 1-2-2V4z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+          <h2>Comments</h2>
+          {comments !== null && visible.length > 0 && (
+            <span className="ws-side-panel-count">{visible.length}</span>
+          )}
+        </div>
         <button
           type="button"
           className="icon-btn ghost"
@@ -157,19 +173,12 @@ export function CommentPanel({
             aria-label="Comment text"
             data-testid="comment-body"
             rows={3}
+            autoFocus
           />
-          <div className="ws-side-panel-row">
-            <button
-              type="submit"
-              className="icon-btn accent"
-              disabled={busy || draft.trim() === ''}
-              data-testid="comment-save"
-            >
-              Comment
-            </button>
+          <div className="ws-comment-draft-actions">
             <button
               type="button"
-              className="icon-btn ghost"
+              className="ws-comment-btn-text"
               onClick={() => {
                 setDraft('');
                 onClearPending();
@@ -177,23 +186,45 @@ export function CommentPanel({
             >
               Cancel
             </button>
+            <button
+              type="submit"
+              className="ws-comment-btn-accent"
+              disabled={busy || draft.trim() === ''}
+              data-testid="comment-save"
+            >
+              Comment
+            </button>
           </div>
         </form>
       )}
 
       {comments === null && <p className="muted ws-side-panel-note">Loading…</p>}
       {comments !== null && visible.length === 0 && (
-        <p className="muted ws-side-panel-note" data-testid="comments-empty">
-          {pending === null
-            ? 'Select text in the editor and choose Comment to start a thread.'
-            : 'No comments yet.'}
-        </p>
+        <div className="ws-comment-empty" data-testid="comments-empty">
+          <span className="ws-comment-empty-mark" aria-hidden>
+            <svg viewBox="0 0 24 24" width="22" height="22">
+              <path
+                d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V5z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+          <p>
+            {pending === null
+              ? 'Select text in the editor and choose Comment to start a thread.'
+              : 'No comments yet.'}
+          </p>
+        </div>
       )}
 
       <ul className="ws-comment-list">
         {visible.map((comment) => {
           const range = placements.get(comment.id) ?? null;
           const outdated = range === null;
+          const canDelete = comment.authorId === currentUserId || isOwner;
           return (
             <li
               key={comment.id}
@@ -207,50 +238,89 @@ export function CommentPanel({
               }}
             >
               <div className="ws-comment-head">
-                <strong>{comment.authorName}</strong>
-                {outdated && (
-                  <span
-                    className="ws-comment-badge"
-                    title="The text this comment was written about has been deleted"
-                  >
-                    outdated
+                <CommentAvatar name={comment.authorName} id={comment.authorId} />
+                <div className="ws-comment-head-body">
+                  <strong>{comment.authorName}</strong>
+                  <span className="ws-comment-time" title={new Date(comment.createdAt).toLocaleString()}>
+                    {relativeTime(comment.createdAt)}
                   </span>
-                )}
-                {comment.resolved && <span className="ws-comment-badge">resolved</span>}
+                </div>
+                <div className="ws-comment-head-badges">
+                  {outdated && (
+                    <span
+                      className="ws-comment-badge is-outdated"
+                      data-testid="comment-outdated"
+                      title="The text this comment was written about has been deleted"
+                    >
+                      outdated
+                    </span>
+                  )}
+                  {comment.resolved && (
+                    <span className="ws-comment-badge is-resolved">resolved</span>
+                  )}
+                </div>
               </div>
 
               <blockquote className="ws-quoted">{comment.quoted}</blockquote>
               <p className="ws-comment-body">{comment.body}</p>
 
-              <div className="ws-side-panel-row">
+              <div className="ws-comment-actions">
                 {!outdated && (
                   <button
                     type="button"
-                    className="icon-btn ghost"
+                    className="ws-comment-action"
                     onClick={() => {
                       onJump(range);
                     }}
+                    title="Jump to this range in the editor"
                     data-testid={`comment-jump-${comment.id}`}
                   >
+                    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+                      <path
+                        d="M4 4l8 4-8 4V4z"
+                        fill="currentColor"
+                      />
+                    </svg>
                     Show
                   </button>
                 )}
                 <button
                   type="button"
-                  className="icon-btn ghost"
+                  className={`ws-comment-action${comment.resolved ? '' : ' is-resolve'}`}
                   onClick={() => void setResolved(comment, !comment.resolved)}
+                  title={comment.resolved ? 'Reopen this thread' : 'Mark as resolved'}
                   data-testid={`comment-resolve-${comment.id}`}
                 >
+                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+                    <path
+                      d={comment.resolved ? 'M4 8h8' : 'M3 8l3 3 7-7'}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                   {comment.resolved ? 'Reopen' : 'Resolve'}
                 </button>
-                {(comment.authorId === currentUserId || isOwner) && (
+                {canDelete && (
                   <button
                     type="button"
-                    className="icon-btn ghost"
+                    className="ws-comment-action is-danger"
                     onClick={() => void remove(comment)}
+                    title="Delete this comment"
                     data-testid={`comment-delete-${comment.id}`}
                   >
-                    Delete
+                    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+                      <path
+                        d="M4 6h8M6 6V4h4v2M5 6l1 8h4l1-8"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
                   </button>
                 )}
               </div>
@@ -273,4 +343,50 @@ export function CommentPanel({
       )}
     </aside>
   );
+}
+
+/** Round avatar with initials on a hue-driven gradient — mirrors the
+ *  ShareDialog member avatar. Deterministic hue derived from authorId so
+ *  the same person's dot stays the same colour across every thread. */
+function CommentAvatar({ name, id }: { name: string; id: string }): React.ReactElement {
+  const initials =
+    name
+      .split(/\s+/)
+      .filter((s) => s.length > 0)
+      .map((part) => part.charAt(0).toUpperCase())
+      .slice(0, 2)
+      .join('') || '·';
+  const hue = hashHue(id);
+  return (
+    <span
+      className="ws-comment-avatar"
+      aria-hidden
+      style={{
+        background: `linear-gradient(135deg, hsl(${String(hue)} 65% 55%), hsl(${String((hue + 30) % 360)} 70% 60%))`,
+      }}
+    >
+      {initials}
+    </span>
+  );
+}
+
+function hashHue(input: string): number {
+  let h = 0;
+  for (let i = 0; i < input.length; i += 1) h = (h * 31 + input.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
+
+/** Same short relative time the dashboard and version panel use. */
+function relativeTime(iso: string, now: number = Date.now()): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '';
+  const seconds = Math.max(1, Math.round((now - then) / 1000));
+  if (seconds < 60) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${String(minutes)} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${String(hours)}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${String(days)}d ago`;
+  return new Date(then).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
