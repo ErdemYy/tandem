@@ -14,6 +14,22 @@ import type { PeerCursor } from './anchors.js';
 
 export const setPeerCursors = StateEffect.define<readonly PeerCursor[]>();
 
+/**
+ * Short initials for the presence label. First-name + last-name initials
+ * when the name has multiple parts, otherwise the first two letters of the
+ * single word. Falls back to `?` when the string is empty. Same pattern the
+ * ShareDialog and CommentPanel avatars use, so a user's initials are the
+ * same across every collab surface.
+ */
+function initialsOf(name: string): string {
+  const parts = name.split(/\s+/).filter((part) => part.length > 0);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) {
+    return parts[0]!.slice(0, 2).toUpperCase();
+  }
+  return `${parts[0]!.charAt(0).toUpperCase()}${parts[parts.length - 1]!.charAt(0).toUpperCase()}`;
+}
+
 class CaretWidget extends WidgetType {
   readonly #name: string;
   readonly #color: string;
@@ -33,18 +49,33 @@ class CaretWidget extends WidgetType {
   override toDOM(): HTMLElement {
     const caret = document.createElement('span');
     caret.className = 'peer-caret';
+    caret.style.setProperty('--peer-color', this.#color);
     caret.style.borderColor = this.#color;
     // The caret lives inside the editor's content, so without this a screen reader
     // announces a colleague's name in the middle of the sentence being read.
     caret.setAttribute('aria-hidden', 'true');
 
+    // Small circular flag at the caret top — visible at rest even when the
+    // full label is not, so a distant peer is still traceable in the file.
+    const flag = document.createElement('span');
+    flag.className = 'peer-flag';
+    flag.style.backgroundColor = this.#color;
+
     const label = document.createElement('span');
     label.className = 'peer-label';
     label.style.backgroundColor = this.#color;
-    // textContent, never innerHTML: the name comes from another user.
-    label.textContent = this.#name;
 
-    caret.appendChild(label);
+    const avatar = document.createElement('span');
+    avatar.className = 'peer-label-avatar';
+    // textContent, never innerHTML: the name comes from another user.
+    avatar.textContent = initialsOf(this.#name);
+
+    const nameNode = document.createElement('span');
+    nameNode.className = 'peer-label-name';
+    nameNode.textContent = this.#name;
+
+    label.append(avatar, nameNode);
+    caret.append(flag, label);
     return caret;
   }
 
@@ -113,19 +144,77 @@ const peerCursorTheme = EditorView.baseTheme({
     height: '1.2em',
     verticalAlign: 'text-bottom',
   },
+  // A permanent 6px dot at the top of the caret line — small enough not to
+  // catch the eye at rest, big enough to trace someone in a long file.
+  '.peer-flag': {
+    position: 'absolute',
+    top: '-3px',
+    left: '-3px',
+    width: '6px',
+    height: '6px',
+    borderRadius: '50%',
+    boxShadow: '0 0 0 1px rgba(0,0,0,0.15), 0 1px 3px rgba(0,0,0,0.35)',
+    pointerEvents: 'none',
+  },
+  // Full name label. Hidden by default; a hover on the caret / flag brings
+  // it in with a short fade so a still peer does not litter the pane with
+  // floating name badges. Uses `visibility` so keyboard focus stays intact.
   '.peer-label': {
     position: 'absolute',
-    top: '-1.35em',
-    left: '-2px',
-    padding: '0 4px',
-    borderRadius: '3px',
-    fontSize: '0.7rem',
+    bottom: 'calc(100% + 4px)',
+    left: '-4px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '2px 8px 2px 2px',
+    borderRadius: '999px',
+    fontFamily: 'var(--font-sans)',
+    fontSize: '11px',
+    fontWeight: '500',
     lineHeight: '1.4',
     color: '#fff',
     whiteSpace: 'nowrap',
     // The label must never swallow a click meant for the text underneath it.
     pointerEvents: 'none',
-    opacity: '0.9',
+    boxShadow: '0 4px 12px -6px rgba(0,0,0,0.35), 0 0 0 1px rgba(0,0,0,0.08)',
+    opacity: '0',
+    transform: 'translateY(2px)',
+    transition: 'opacity 140ms ease, transform 140ms ease',
+    // A short tail linking the pill to the caret head.
+    '&::after': {
+      content: '""',
+      position: 'absolute',
+      top: '100%',
+      left: '5px',
+      width: '2px',
+      height: '4px',
+      background: 'var(--peer-color, currentColor)',
+      borderRadius: '0 0 1px 1px',
+    },
+  },
+  '.peer-caret:hover .peer-label': {
+    opacity: '1',
+    transform: 'translateY(0)',
+  },
+  // Circular initials avatar at the label's leading edge.
+  '.peer-label-avatar': {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '16px',
+    height: '16px',
+    borderRadius: '50%',
+    background: 'rgba(0,0,0,0.18)',
+    fontSize: '9px',
+    fontWeight: '700',
+    letterSpacing: '0.02em',
+    flex: 'none',
+  },
+  '.peer-label-name': {
+    display: 'inline-block',
+    maxWidth: '14rem',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
   },
   '.peer-selection': { borderRadius: '2px' },
 });
