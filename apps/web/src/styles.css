@@ -2560,8 +2560,23 @@ kbd {
   transition: color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
 }
 
+.ws-activitybar-item::after {
+  content: '';
+  position: absolute;
+  inset: 6px 6px;
+  border-radius: 6px;
+  background: transparent;
+  transition: background var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+  pointer-events: none;
+  z-index: -1;
+}
+
 .ws-activitybar-item:hover:not(:disabled) {
   color: var(--fg-strong);
+}
+
+.ws-activitybar-item:hover:not(:disabled)::after {
+  background: var(--accent-soft);
 }
 
 .ws-activitybar-item-active {
@@ -2577,6 +2592,10 @@ kbd {
   width: 2px;
   background: var(--accent);
   border-radius: 0 2px 2px 0;
+}
+
+.ws-activitybar-item-active::after {
+  background: var(--accent-soft);
 }
 
 .ws-activitybar-item-disabled {
@@ -2682,15 +2701,28 @@ kbd {
   align-items: center;
   gap: 4px;
   padding: 0 6px;
-  min-height: 24px;
+  min-height: 22px;
+  position: relative;
 }
 
 .ws-explorer-row:hover {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
 }
 
 .ws-explorer-row-active {
   background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+
+.ws-explorer-row-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
 }
 
 .ws-explorer-row-editing {
@@ -2780,17 +2812,40 @@ kbd {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding-left: 8px;
+  padding-left: 10px;
   padding-right: 4px;
   border-right: 1px solid var(--border);
   background: transparent;
-  min-height: 30px;
+  min-height: 32px;
   cursor: pointer;
   max-width: 220px;
+  position: relative;
+  color: var(--muted);
+  transition: color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-tab:hover:not(.ws-tab-active) {
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+  color: var(--fg);
 }
 
 .ws-tab-active {
   background: var(--bg);
+  color: var(--fg-strong);
+}
+
+.ws-tab-active::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--accent);
+}
+
+.ws-tab-active .ws-tab-label {
+  color: var(--fg-strong);
 }
 
 .ws-tab-label {
@@ -2827,13 +2882,24 @@ kbd {
   border: none;
   color: var(--muted);
   cursor: pointer;
-  padding: 0 6px;
+  padding: 2px 6px;
   font-size: 14px;
-  border-radius: 3px;
+  line-height: 1;
+  border-radius: 4px;
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    background var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-tab:hover .ws-tab-close,
+.ws-tab-active .ws-tab-close,
+.ws-tab-close:focus-visible {
+  opacity: 1;
 }
 
 .ws-tab-close:hover {
-  background: var(--border);
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
   color: var(--fg-strong);
 }
 
@@ -3354,18 +3420,31 @@ kbd {
   filter: brightness(1.08);
 }
 
-/* Status bar */
+/* Status bar — a thin coloured strip at the very bottom of the shell. The
+ * background picks up the connection state so glancing at it answers "am I
+ * connected?" without reading text, VS Code / Antigravity idiom. */
 .ws-statusbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 12px;
+  padding: 3px 12px;
   border-top: 1px solid var(--border);
-  background: var(--bg-elevated);
+  background: var(--accent);
+  color: color-mix(in srgb, #fff 92%, transparent);
   font-size: 11px;
-  color: var(--muted);
   min-height: 22px;
+  transition: background var(--motion-med, 180ms) var(--ease-out-soft, ease);
+}
+
+.ws-statusbar:has(.ws-status-connecting) {
+  background: var(--warn);
+  color: #1a1400;
+}
+
+.ws-statusbar:has(.ws-status-offline) {
+  background: var(--off);
+  color: #fff;
 }
 
 .ws-statusbar-left,
@@ -3379,9 +3458,10 @@ kbd {
 .ws-status-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   padding: 1px 6px;
   border-radius: 8px;
+  color: inherit;
 }
 
 .ws-status-dot {
@@ -3390,21 +3470,22 @@ kbd {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
+  opacity: 0.85;
 }
 
-.ws-status-connecting {
-  color: var(--warn);
-}
-.ws-status-synced {
-  color: var(--ok);
-}
+/* The strip already carries the connection colour; the chip stays plain. */
+.ws-status-connecting,
+.ws-status-synced,
 .ws-status-offline {
-  color: var(--off);
+  color: inherit;
 }
 
 .ws-status-role,
 .ws-status-save,
-.ws-status-peers {
+.ws-status-peers,
+.ws-status-path {
+  color: inherit;
+  opacity: 0.9;
   padding: 1px 6px;
 }
 

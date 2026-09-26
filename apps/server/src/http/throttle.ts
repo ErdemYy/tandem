@@ -114,7 +114,7 @@ export class RedisLoginThrottle implements LoginThrottle {
         // by the first attempt and does not slide.
         .expire(redisKey, this.#windowSeconds, 'NX')
         .exec();
-      if (results === null || results[0] === undefined) return true;
+      if (results?.[0] === undefined) return true;
       const count = results[0][1];
       if (typeof count !== 'number') return true;
       return count <= this.#maxAttempts;
