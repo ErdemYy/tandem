@@ -3587,56 +3587,154 @@ kbd {
 .ws-palette-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: grid;
   place-items: start center;
   padding-top: 14vh;
   z-index: 100;
+  animation: overlay-in 140ms ease-out;
 }
 
 .ws-palette {
-  width: min(600px, 90vw);
+  width: min(640px, 92vw);
   background: var(--bg-elevated);
   color: var(--fg);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: var(--shadow-card);
+  border-radius: 12px;
+  box-shadow:
+    var(--shadow-card),
+    0 24px 60px -20px rgba(0, 0, 0, 0.6);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  max-height: 60vh;
+  max-height: 62vh;
+  animation: card-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* The input row: search icon on the left, input in the middle, Esc kbd on the
+ * right. The input keeps its old class so the test that queries `palette-input`
+ * still finds it. */
+.ws-palette-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ws-palette-input-icon {
+  color: var(--muted);
+  flex: none;
 }
 
 .ws-palette-input {
-  padding: 12px 14px;
+  flex: 1;
+  padding: 0;
   border: none;
-  border-bottom: 1px solid var(--border);
   background: transparent;
   color: var(--fg);
   font-size: 15px;
   outline: none;
 }
 
+.ws-palette-input::placeholder {
+  color: var(--subtle);
+}
+
+.ws-palette-esc {
+  min-width: 32px;
+  height: 20px;
+  font-size: 10px;
+  padding: 0 6px;
+  color: var(--muted);
+  border-color: var(--border);
+}
+
 .ws-palette-list {
   list-style: none;
   margin: 0;
-  padding: 4px 0;
+  padding: 4px 0 6px;
   overflow-y: auto;
+  min-height: 0;
+}
+
+/* Group heading shown before the first item of each group. Small caps in
+ * `--muted`, sticky so a long list keeps its context while scrolling. */
+.ws-palette-group-head {
+  padding: 8px 14px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--bg-elevated);
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
 .ws-palette-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 14px;
+  padding: 7px 10px 7px 14px;
+  margin: 0 4px;
+  border-radius: 6px;
   cursor: pointer;
   font-size: 13px;
+  color: var(--fg);
+  position: relative;
 }
 
 .ws-palette-item-active {
   background: var(--accent-soft);
   color: var(--fg-strong);
+}
+
+.ws-palette-item-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+}
+
+.ws-palette-item-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ws-palette-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--muted);
+  transition: color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-palette-item-active .ws-palette-item-icon {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+
+.ws-palette-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ws-palette-hint {
@@ -3646,8 +3744,35 @@ kbd {
 }
 
 .ws-palette-empty {
-  padding: 12px 14px;
+  padding: 14px;
   font-size: 12px;
+  text-align: center;
+}
+
+/* Bottom hint bar — arrows / enter / esc. Understated, mostly for first-time
+ * users; power users read past it. */
+.ws-palette-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ws-palette-foot-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ws-palette-foot kbd {
+  min-width: 18px;
+  height: 18px;
+  font-size: 10px;
+  padding: 0 5px;
 }
 
 .dashboard-hero-actions {

@@ -39,6 +39,48 @@ import { Workspace } from '../workspaces/workspace.js';
  * lists is a real handler on this page.
  */
 
+// Small lucide-style stroke icons used by command palette rows. Kept inline
+// so the palette does not need a mapping table; the palette accepts a React
+// element and just renders it.
+function PaletteIconPlus(): React.ReactElement {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+      <line x1="10" y1="4" x2="10" y2="16" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <line x1="4" y1="10" x2="16" y2="10" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+function PaletteIconClose(): React.ReactElement {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+      <line x1="5" y1="5" x2="15" y2="15" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <line x1="15" y1="5" x2="5" y2="15" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+function PaletteIconTrash(): React.ReactElement {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+      <path d="M5 6h10M8 6V4h4v2M6 6l1 10h6l1-10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function PaletteIconFile(): React.ReactElement {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+      <path d="M6 3h5l4 4v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M11 3v4h4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function PaletteIconBack(): React.ReactElement {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
+      <path d="M12 4l-6 6 6 6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function websocketUrl(): string {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${location.host}/ws`;
@@ -332,6 +374,8 @@ export function WorkspacePage({
         id: 'file.new',
         label: 'New file…',
         hint: 'Add a new file to this workspace',
+        group: 'Actions',
+        icon: <PaletteIconPlus />,
         run: () => {
           const path = prompt('Path for the new file (e.g. /src/index.ts)');
           if (path === null) return;
@@ -347,6 +391,8 @@ export function WorkspacePage({
         id: 'file.close.active',
         label: `Close ${label}`,
         hint: 'Close the current file',
+        group: 'Actions',
+        icon: <PaletteIconClose />,
         run: () => {
           closeFile(activeFileId);
         },
@@ -356,6 +402,8 @@ export function WorkspacePage({
           id: 'file.delete.active',
           label: `Delete ${label}`,
           hint: 'Delete the current file for everyone',
+          group: 'Actions',
+          icon: <PaletteIconTrash />,
           run: () => {
             if (confirm(`Delete ${label}?`)) deleteFile(activeFileId);
           },
@@ -369,6 +417,8 @@ export function WorkspacePage({
         id: `file.open.${file.id}`,
         label: `Open ${file.path}`,
         hint: 'Switch to this file',
+        group: 'Files',
+        icon: <PaletteIconFile />,
         run: () => {
           openFile(file.id);
         },
@@ -379,6 +429,8 @@ export function WorkspacePage({
       id: 'workspace.back',
       label: 'Back to workspaces',
       hint: 'Leave this workspace',
+      group: 'Navigation',
+      icon: <PaletteIconBack />,
       run: () => {
         navigate({ name: 'list' });
       },
