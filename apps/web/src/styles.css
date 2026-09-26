@@ -3297,59 +3297,96 @@ kbd {
   background: color-mix(in srgb, var(--ok) 10%, transparent);
 }
 
-/* Welcome view — "no file open" pane. */
+/* Welcome view — "no file open" pane. A subtle accent bloom top-left ties
+ * the surface to the dashboard's shared background language. */
 .ws-welcome {
   display: grid;
   place-items: center;
-  padding: 32px 16px;
+  padding: 40px 24px;
   overflow-y: auto;
-  background: var(--bg);
+  background:
+    radial-gradient(
+      700px 400px at 10% -10%,
+      color-mix(in srgb, var(--accent) 10%, transparent),
+      transparent 60%
+    ),
+    var(--bg);
   color: var(--fg);
 }
 
 .ws-welcome-inner {
   width: 100%;
-  max-width: 720px;
+  max-width: 780px;
   display: grid;
-  gap: 32px;
+  gap: 28px;
 }
 
-.ws-welcome-head {
-  text-align: center;
+/* Hero: brand mark + workspace title + tagline. Left-aligned; the whole
+ * pane reads as a document, not a splash screen. */
+.ws-welcome-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 0 12px;
+}
+
+.ws-welcome-mark {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--accent-soft), transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 8px 24px -12px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.ws-welcome-hero-copy {
+  min-width: 0;
 }
 
 .ws-welcome-title {
-  margin: 0 0 6px;
-  font-size: 24px;
+  margin: 0 0 2px;
+  font-size: 22px;
   color: var(--fg-strong);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
 }
 
 .ws-welcome-sub {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .ws-welcome-grid {
   display: grid;
-  gap: 20px;
+  gap: 16px;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
 }
 
 .ws-welcome-card {
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 16px;
+  padding: 16px 14px 14px;
   background: var(--bg-elevated);
+  transition:
+    border-color var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    box-shadow var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-welcome-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
 }
 
 .ws-welcome-card h2 {
-  margin: 0 0 8px;
-  font-size: 11px;
+  margin: 0 0 10px;
+  font-size: 10px;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   color: var(--muted);
   font-weight: 600;
 }
@@ -3373,33 +3410,81 @@ kbd {
   border-radius: 6px;
   color: var(--fg);
   font: inherit;
+  font-size: 12.5px;
   cursor: pointer;
   text-align: left;
-  transition: background-color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+  transition:
+    background-color var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
 }
 
 .ws-welcome-card button:hover {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
   color: var(--fg-strong);
 }
 
-.ws-welcome-arrow {
+.ws-welcome-lead {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--bg);
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
   color: var(--muted);
-  font-size: 10px;
-  font-family: var(--font-mono);
+  transition: color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
 }
 
-.ws-welcome-path {
+.ws-welcome-card button:hover .ws-welcome-lead {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ws-welcome-label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ws-welcome-kbd {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+  opacity: 0.9;
+}
+
+.ws-welcome-kbd kbd {
+  min-width: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+
+/* Recent-files colour tile — same values as the breadcrumbs and Explorer. */
+.ws-welcome-file-tile {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--muted);
+  box-shadow: 0 0 0 1px color-mix(in srgb, #000 25%, transparent) inset;
+}
+
+.ws-welcome-file-tile-generic {
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+  box-shadow: none;
+}
+
+.ws-welcome-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .ws-welcome-empty {
@@ -3407,11 +3492,19 @@ kbd {
   margin: 0;
 }
 
-.ws-welcome-foot {
-  text-align: center;
-  color: var(--muted);
-  font-size: 11px;
-  padding-top: 4px;
+/* Learn card rows: plain flex, no hover state — they are readable text,
+ * not clickable actions. */
+.ws-welcome-card-learn li {
+  padding: 4px 8px;
+}
+
+.ws-welcome-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--fg);
 }
 
 /* Agent panel — right rail. */
