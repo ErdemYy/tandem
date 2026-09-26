@@ -4031,9 +4031,10 @@ kbd {
 
 .ws-dialog-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  padding: 14px 18px;
+  gap: 12px;
+  padding: 16px 18px 14px;
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
@@ -4041,10 +4042,37 @@ kbd {
   z-index: 1;
 }
 
+.ws-dialog-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ws-dialog-title-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 9px;
+  background: linear-gradient(180deg, var(--accent-soft), transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 .ws-dialog-head h2 {
   margin: 0;
   font-size: 15px;
   color: var(--fg-strong);
+  letter-spacing: -0.005em;
+}
+
+.ws-dialog-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 .ws-dialog-error {
@@ -4106,17 +4134,42 @@ kbd {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .ws-member-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  transition:
+    background var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    border-color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-member-row:hover {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  border-color: var(--border);
+}
+
+/* Round avatar with initials on a hue-driven gradient. Sizing matches the
+ * dashboard user chip for consistency across surfaces. */
+.ws-member-avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset;
 }
 
 .ws-member-identity {
@@ -4124,11 +4177,13 @@ kbd {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 1px;
 }
 
 .ws-member-name {
   font-size: 13px;
   color: var(--fg-strong);
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4142,13 +4197,63 @@ kbd {
   text-overflow: ellipsis;
 }
 
-.ws-member-row select {
-  padding: 4px 6px;
+/* Role select styled as a soft pill — no default select chrome. The `>`
+ * chevron is drawn via `background-image` so light/dark themes both work
+ * without a second `<svg>` in the DOM. */
+.ws-member-role {
+  padding: 4px 22px 4px 10px;
   border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-elevated);
+  border-radius: 999px;
+  background-color: var(--bg);
   color: var(--fg);
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'><path d='M3 4.5l3 3 3-3' fill='none' stroke='%239394a1' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 10px 10px;
+  transition:
+    border-color var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-member-role:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+
+.ws-member-role.role-editor {
+  color: var(--accent-cyan);
+  border-color: color-mix(in srgb, var(--accent-cyan) 35%, transparent);
+  background-color: color-mix(in srgb, var(--accent-cyan) 10%, transparent);
+}
+
+.ws-member-role.role-viewer {
+  color: var(--muted);
+  border-color: var(--border);
+  background-color: color-mix(in srgb, var(--muted) 8%, transparent);
+}
+
+.ws-member-remove {
+  padding: 4px 6px;
+  color: var(--muted);
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast, 120ms) var(--ease-out-soft, ease),
+    color var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-member-row:hover .ws-member-remove,
+.ws-member-remove:focus-visible {
+  opacity: 1;
+}
+
+.ws-member-remove:hover {
+  color: var(--off);
+  border-color: color-mix(in srgb, var(--off) 40%, var(--border));
 }
 
 .ws-share-link-out {
@@ -4159,13 +4264,25 @@ kbd {
 
 .ws-share-link-out input {
   flex: 1;
-  padding: 6px 8px;
+  padding: 6px 10px;
   border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
   color: var(--fg);
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.ws-share-link-out input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.ws-share-copy-done {
+  color: var(--ok) !important;
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border)) !important;
+  background: color-mix(in srgb, var(--ok) 10%, transparent) !important;
 }
 
 /* -------------------------------------------------------------- Comment panel (Tur 8a) */

@@ -156,7 +156,21 @@ export function ShareDialog({ workspaceId, onClose }: ShareDialogProps): React.R
         data-testid="share-dialog"
       >
         <header className="ws-dialog-head">
-          <h2>Share workspace</h2>
+          <div className="ws-dialog-title">
+            <span className="ws-dialog-title-mark" aria-hidden>
+              <svg viewBox="0 0 20 20" width="14" height="14">
+                <circle cx="6" cy="10" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                <circle cx="14" cy="5.5" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                <circle cx="14" cy="14.5" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                <line x1="8" y1="8.8" x2="12" y2="6.5" stroke="currentColor" strokeWidth="1.6" />
+                <line x1="8" y1="11.2" x2="12" y2="13.5" stroke="currentColor" strokeWidth="1.6" />
+              </svg>
+            </span>
+            <div>
+              <h2>Share workspace</h2>
+              <p className="ws-dialog-subtitle">Invite people to collaborate, or hand out a link.</p>
+            </div>
+          </div>
           <button
             type="button"
             className="icon-btn ghost"
@@ -229,15 +243,17 @@ export function ShareDialog({ workspaceId, onClose }: ShareDialogProps): React.R
                   className="ws-member-row"
                   data-testid={`share-member-${member.userId}`}
                 >
+                  <MemberAvatar name={member.displayName} email={member.email} />
                   <div className="ws-member-identity">
                     <span className="ws-member-name">{member.displayName}</span>
                     <span className="ws-member-email">{member.email}</span>
                   </div>
                   {member.role === 'owner' ? (
-                    <span className="role-badge role-owner">{ROLE_LABELS[member.role]}</span>
+                    <span className={`role-badge role-${member.role}`}>{ROLE_LABELS[member.role]}</span>
                   ) : (
                     <>
                       <select
+                        className={`ws-member-role role-${member.role}`}
                         value={member.role}
                         aria-label={`Role for ${member.email}`}
                         disabled={busy}
@@ -251,7 +267,7 @@ export function ShareDialog({ workspaceId, onClose }: ShareDialogProps): React.R
                       </select>
                       <button
                         type="button"
-                        className="icon-btn ghost"
+                        className="icon-btn ghost ws-member-remove"
                         aria-label={`Remove ${member.email}`}
                         title="Remove"
                         disabled={busy}
@@ -260,7 +276,16 @@ export function ShareDialog({ workspaceId, onClose }: ShareDialogProps): React.R
                           void remove(member.userId);
                         }}
                       >
-                        Remove
+                        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+                          <path
+                            d="M4 6h8M6 6V4h4v2M5 6l1 8h4l1-8"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
                       </button>
                     </>
                   )}
@@ -312,13 +337,29 @@ export function ShareDialog({ workspaceId, onClose }: ShareDialogProps): React.R
               />
               <button
                 type="button"
-                className="icon-btn"
+                className={`icon-btn${linkCopied ? ' ws-share-copy-done' : ''}`}
                 data-testid="share-link-copy"
                 onClick={() => {
                   void copyLink();
                 }}
               >
-                {linkCopied ? 'Copied' : 'Copy'}
+                {linkCopied ? (
+                  <>
+                    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+                      <path
+                        d="M3 8l3 3 7-7"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    Copied
+                  </>
+                ) : (
+                  'Copy'
+                )}
               </button>
             </div>
           )}
@@ -326,6 +367,41 @@ export function ShareDialog({ workspaceId, onClose }: ShareDialogProps): React.R
       </div>
     </div>
   );
+}
+
+/**
+ * Small round avatar based on the member's initials. Same treatment as the
+ * dashboard user chip. Deterministic hue derived from the email so two
+ * members with the same initials still look different — cheap, no image
+ * upload needed.
+ */
+function MemberAvatar({ name, email }: { name: string; email: string }): React.ReactElement {
+  const initials =
+    name
+      .split(/\s+/)
+      .filter((s) => s.length > 0)
+      .map((part) => part.charAt(0).toUpperCase())
+      .slice(0, 2)
+      .join('') || email.charAt(0).toUpperCase();
+  const hue = hashHue(email);
+  return (
+    <span
+      className="ws-member-avatar"
+      aria-hidden
+      style={{
+        background: `linear-gradient(135deg, hsl(${String(hue)} 65% 55%), hsl(${String((hue + 30) % 360)} 70% 60%))`,
+      }}
+    >
+      {initials}
+    </span>
+  );
+}
+
+/** Fast integer hash → 0–359. Deterministic per input; not a security hash. */
+function hashHue(input: string): number {
+  let h = 0;
+  for (let i = 0; i < input.length; i += 1) h = (h * 31 + input.charCodeAt(i)) >>> 0;
+  return h % 360;
 }
 
 /**
