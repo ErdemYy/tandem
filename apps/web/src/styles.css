@@ -2841,15 +2841,28 @@ kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
+  width: 20px;
   height: 18px;
+  padding: 0 2px;
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent);
+  font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
+  line-height: 1;
   flex: none;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.15) inset;
+}
+
+/* Fallback tile for files we don't have a colour spec for. Uses a plain
+ * document glyph in the muted colour — deliberately quiet so the coloured
+ * ones read as the file "brand". */
+.ws-file-icon-generic {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--muted);
+  box-shadow: none;
 }
 
 .ws-explorer-actions {

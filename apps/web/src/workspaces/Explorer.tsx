@@ -370,7 +370,7 @@ function FileRow({
           title={file.path}
         >
           <span className="ws-explorer-chevron-spacer" aria-hidden />
-          <FileIcon language={file.language} />
+          <FileIcon path={file.path} language={file.language} />
           <span className="ws-explorer-path">{displayName}</span>
         </button>
       )}
@@ -464,12 +464,37 @@ function FolderIcon({ open }: { open: boolean }): React.ReactElement {
 }
 
 /**
- * A per-extension file icon. Cheap: a colored square with the language's
- * first letter. Faithful enough for the "which pane am I in" glance a real
- * IDE icon set solves.
+ * A per-extension file icon. Resolves in three passes: bundled language name
+ * first (that is what the editor's syntax pack knows), then a wider extension
+ * table for the languages we don't syntax-highlight but should still label,
+ * then a generic doc-with-corner fallback for anything else. Each entry is a
+ * small colored tile with a one- or two-glyph label — cheap to render and
+ * enough for the "which file is which" glance a real IDE icon set solves.
  */
-function FileIcon({ language }: { language: string | null }): React.ReactElement {
-  const spec = ICON_SPEC[language ?? ''] ?? { letter: '·', bg: 'var(--surface-2)', fg: 'var(--muted)' };
+function FileIcon({
+  path,
+  language,
+}: {
+  path: string;
+  language: string | null;
+}): React.ReactElement {
+  const spec = resolveIcon(path, language);
+  if (spec === null) {
+    return (
+      <span className="ws-file-icon ws-file-icon-generic" aria-hidden>
+        <svg viewBox="0 0 16 16" width="12" height="12">
+          <path
+            d="M4 2h5l3 3v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+          <path d="M9 2v3h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+        </svg>
+      </span>
+    );
+  }
   return (
     <span
       className="ws-file-icon"
@@ -482,12 +507,83 @@ function FileIcon({ language }: { language: string | null }): React.ReactElement
   );
 }
 
-const ICON_SPEC: Record<string, { letter: string; bg: string; fg: string }> = {
+interface IconSpec {
+  readonly letter: string;
+  readonly bg: string;
+  readonly fg: string;
+}
+
+/**
+ * Try the language name (from the editor's syntax packs), then the raw
+ * extension. Returns null for anything not recognised so the caller renders
+ * a generic document icon rather than an ambiguous coloured tile.
+ */
+function resolveIcon(path: string, language: string | null): IconSpec | null {
+  if (language !== null) {
+    const byLanguage = ICON_SPEC_BY_LANGUAGE[language];
+    if (byLanguage !== undefined) return byLanguage;
+  }
+  const idx = path.lastIndexOf('.');
+  if (idx < 0) return null;
+  const ext = path.slice(idx + 1).toLowerCase();
+  return ICON_SPEC_BY_EXT[ext] ?? null;
+}
+
+const ICON_SPEC_BY_LANGUAGE: Record<string, IconSpec> = {
   typescript: { letter: 'TS', bg: '#3178c6', fg: '#ffffff' },
   javascript: { letter: 'JS', bg: '#f7df1e', fg: '#1f1f1f' },
   json: { letter: '{}', bg: '#8b8b8b', fg: '#ffffff' },
   css: { letter: '#', bg: '#264de4', fg: '#ffffff' },
   html: { letter: '<>', bg: '#e34c26', fg: '#ffffff' },
-  markdown: { letter: 'M', bg: '#455a64', fg: '#ffffff' },
-  md: { letter: 'M', bg: '#455a64', fg: '#ffffff' },
+  markdown: { letter: 'M↓', bg: '#455a64', fg: '#ffffff' },
+};
+
+/**
+ * Extension → icon for languages we don't bundle a syntax pack for. These
+ * still show a colored tile so the file tree reads correctly at a glance;
+ * the editor falls back to plain text when opening them.
+ */
+const ICON_SPEC_BY_EXT: Record<string, IconSpec> = {
+  ts: ICON_SPEC_BY_LANGUAGE['typescript']!,
+  tsx: { letter: 'TSX', bg: '#3178c6', fg: '#ffffff' },
+  js: ICON_SPEC_BY_LANGUAGE['javascript']!,
+  jsx: { letter: 'JSX', bg: '#f7df1e', fg: '#1f1f1f' },
+  json: ICON_SPEC_BY_LANGUAGE['json']!,
+  css: ICON_SPEC_BY_LANGUAGE['css']!,
+  scss: { letter: 'S#', bg: '#cc6699', fg: '#ffffff' },
+  html: ICON_SPEC_BY_LANGUAGE['html']!,
+  md: ICON_SPEC_BY_LANGUAGE['markdown']!,
+  markdown: ICON_SPEC_BY_LANGUAGE['markdown']!,
+  mdx: { letter: 'MX', bg: '#1a76ae', fg: '#ffffff' },
+  py: { letter: 'PY', bg: '#3776ab', fg: '#ffe873' },
+  rs: { letter: 'RS', bg: '#000000', fg: '#f79237' },
+  go: { letter: 'GO', bg: '#00add8', fg: '#ffffff' },
+  java: { letter: 'JV', bg: '#b07219', fg: '#ffffff' },
+  kt: { letter: 'KT', bg: '#7f52ff', fg: '#ffffff' },
+  swift: { letter: 'SW', bg: '#f05138', fg: '#ffffff' },
+  rb: { letter: 'RB', bg: '#701516', fg: '#ffffff' },
+  php: { letter: 'PHP', bg: '#4f5d95', fg: '#ffffff' },
+  c: { letter: 'C', bg: '#555555', fg: '#ffffff' },
+  h: { letter: 'H', bg: '#8b4513', fg: '#ffffff' },
+  cpp: { letter: 'C++', bg: '#00599c', fg: '#ffffff' },
+  cs: { letter: 'C#', bg: '#178600', fg: '#ffffff' },
+  sh: { letter: '$', bg: '#2e2e2e', fg: '#7cffb2' },
+  bash: { letter: '$', bg: '#2e2e2e', fg: '#7cffb2' },
+  zsh: { letter: '$', bg: '#2e2e2e', fg: '#7cffb2' },
+  yml: { letter: 'YML', bg: '#cb171e', fg: '#ffffff' },
+  yaml: { letter: 'YML', bg: '#cb171e', fg: '#ffffff' },
+  toml: { letter: 'TML', bg: '#9c4221', fg: '#ffffff' },
+  xml: { letter: 'X', bg: '#005a9e', fg: '#ffffff' },
+  sql: { letter: 'SQL', bg: '#336791', fg: '#ffffff' },
+  svg: { letter: 'SVG', bg: '#ffb13b', fg: '#1f1f1f' },
+  png: { letter: 'IMG', bg: '#764abc', fg: '#ffffff' },
+  jpg: { letter: 'IMG', bg: '#764abc', fg: '#ffffff' },
+  jpeg: { letter: 'IMG', bg: '#764abc', fg: '#ffffff' },
+  gif: { letter: 'IMG', bg: '#764abc', fg: '#ffffff' },
+  webp: { letter: 'IMG', bg: '#764abc', fg: '#ffffff' },
+  env: { letter: 'ENV', bg: '#ecd53f', fg: '#1f1f1f' },
+  lock: { letter: 'LK', bg: '#6c6c6c', fg: '#ffffff' },
+  txt: { letter: 'TXT', bg: '#5c5c5c', fg: '#ffffff' },
+  gitignore: { letter: '.gi', bg: '#f14e32', fg: '#ffffff' },
+  dockerfile: { letter: 'DK', bg: '#2496ed', fg: '#ffffff' },
 };
