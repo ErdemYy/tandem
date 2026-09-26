@@ -1,8 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, type Me, type WorkspaceSummary } from '../api/client.js';
 import { navigate } from '../routing.js';
 import { ThemeToggle } from '../theme/theme.js';
+
+/**
+ * Mac users expect ⌘, everyone else expects Ctrl. This is a one-shot cue on the
+ * search input, so a rough platform sniff is enough — nothing branches on it
+ * outside the label.
+ */
+function isMacLike(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const source = (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform;
+  const platform = source ?? navigator.platform ?? '';
+  return /Mac|iPhone|iPad|iPod/i.test(platform);
+}
 
 /**
  * The dashboard: brand and account controls in the header, a heading and a "new
@@ -42,6 +54,7 @@ export function DashboardPage({
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -54,6 +67,23 @@ export function DashboardPage({
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Cmd/Ctrl+K jumps to the search input. Small QoL — mirrors the palette
+  // shortcut inside the workspace, so muscle memory carries over.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const isSearch =
+        (event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey);
+      if (!isSearch) return;
+      event.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    addEventListener('keydown', onKey);
+    return () => {
+      removeEventListener('keydown', onKey);
+    };
+  }, []);
 
   async function createWorkspace(): Promise<void> {
     const created = await api.createWorkspace();
@@ -177,6 +207,7 @@ export function DashboardPage({
               />
             </svg>
             <input
+              ref={searchRef}
               type="search"
               value={query}
               placeholder="Search by title or owner…"
@@ -185,6 +216,10 @@ export function DashboardPage({
                 setQuery(event.target.value);
               }}
             />
+            <span className="dashboard-search-kbd" aria-hidden>
+              <kbd>{isMacLike() ? '⌘' : 'Ctrl'}</kbd>
+              <kbd>K</kbd>
+            </span>
           </div>
         )}
 
@@ -192,8 +227,28 @@ export function DashboardPage({
 
         {workspaces !== null && workspaces.length === 0 && (
           <div className="dashboard-empty" data-testid="empty">
+            <span className="dashboard-empty-icon" aria-hidden>
+              <svg viewBox="0 0 24 24" width="22" height="22">
+                <path
+                  d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M12 11v6M9 14h6"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
             <strong>Nothing here yet.</strong>
-            Create your first workspace and start editing — alone or with anyone you share it with.
+            <span>
+              Create your first workspace and start editing — alone or with anyone you share it
+              with.
+            </span>
           </div>
         )}
 
