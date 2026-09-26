@@ -23,6 +23,14 @@ const schema = z.object({
    * degraded one, so an absent URL is not an error.
    */
   REDIS_URL: z.string().min(1).optional(),
+  /**
+   * Optional Anthropic API key for the workspace's Agent panel. Absent means
+   * the agent endpoint refuses new sessions with 503 and the panel keeps its
+   * preview banner. Never checked in — comes from the deploy's secret store.
+   */
+  ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  /** Model id used by the agent endpoint when the key is set. */
+  ANTHROPIC_MODEL: z.string().min(1).default('claude-opus-4-7'),
 });
 
 export interface ServerConfig {
@@ -34,6 +42,8 @@ export interface ServerConfig {
   readonly allowedOrigins: string[];
   readonly secureCookies: boolean;
   readonly redisUrl: string | null;
+  readonly anthropicApiKey: string | null;
+  readonly anthropicModel: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -59,5 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     // Secure cookies require HTTPS, which local development over http://localhost does
     // not have. Anywhere else, a session cookie sent in the clear is a session given away.
     secureCookies: config.NODE_ENV === 'production',
+    anthropicApiKey: config.ANTHROPIC_API_KEY ?? null,
+    anthropicModel: config.ANTHROPIC_MODEL,
   };
 }

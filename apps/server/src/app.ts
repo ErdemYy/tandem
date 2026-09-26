@@ -18,6 +18,7 @@ import { WorkspaceRepository } from './workspaces/repository.js';
 import { MemoryWorkspaceTicketStore, type WorkspaceTicketStore } from './workspaces/tickets.js';
 import type { WorkspaceBus } from './workspaces/bus.js';
 import type { LoginThrottle } from './http/throttle.js';
+import { registerAgentRoutes } from './agent/routes.js';
 
 export interface AppOptions {
   readonly instanceId: string;
@@ -41,6 +42,15 @@ export interface AppOptions {
    * instance.
    */
   readonly loginThrottle?: LoginThrottle;
+  /**
+   * Enables the workspace Agent endpoints. When `apiKey` is null the
+   * endpoint refuses new sessions with 503 and the frontend keeps its
+   * preview banner — the agent is a capability, not a hard requirement.
+   */
+  readonly agent?: {
+    readonly apiKey: string | null;
+    readonly model: string;
+  };
   readonly logger?: Logger;
 }
 
@@ -164,6 +174,14 @@ export function buildApp(options: AppOptions): App {
     tickets: workspaceTickets,
     currentFiles: currentWorkspaceFiles,
   });
+
+  if (options.agent !== undefined) {
+    registerAgentRoutes(fastify, {
+      repository: workspaceRepository,
+      apiKey: options.agent.apiKey,
+      model: options.agent.model,
+    });
+  }
 
   return {
     fastify,

@@ -188,4 +188,116 @@ export const api = {
    */
   wsTicket: (workspaceId: string) =>
     request<{ ticket: string; role: Role }>('POST', '/ws-ticket', { workspaceId }),
+
+  /**
+   * Probe whether the workspace Agent is available on this deployment. When
+   * `enabled` is false, the panel shows its preview banner and never posts.
+   */
+  agentStatus: () => request<{ enabled: boolean; model: string }>('GET', '/agent/status'),
+
+  /**
+   * Stream a chat completion from the workspace Agent. Yields each token as
+   * a `text` string. `abort` lets the caller cancel — the server aborts its
+   * upstream call in turn, so a closed tab does not burn tokens.
+   */
+  streamAgent: (
+    input: {
+      workspaceId: string;
+      filePath?: string | null;
+      fileContext?: string | null;
+      messages: readonly { role: 'user' | 'assistant'; content: string }[];
+    },
+    handlers: {
+      onDelta: (text: string) => void;
+      onError?: (message: string) => void;
+    },
+    abort?: AbortSignal,
+  ): Promise<void> => streamAgentImpl(input, handlers, abort),
 };
+
+/**
+ * Parse the `/agent/stream` SSE frames.
+ *
+ * The server emits three event types: `delta` (a token), `done` (final flush),
+ * and `error` (a message we surface to the panel). The frame format is the
+ * ordinary SSE `event: NAME\ndata: JSON\n\n` shape; we parse it manually to
+ * keep the client zero-dependency and to give callers a plain async function
+ * rather than an EventSource (which does not support POST or streaming
+ * cookies uniformly).
+ */
+async function streamAgentImpl(
+  input: {
+    workspaceId: string;
+    filePath?: string | null;
+    fileContext?: string | null;
+    messages: readonly { role: 'user' | 'assistant'; content: string }[];
+  },
+  handlers: {
+    onDelta: (text: string) => void;
+    onError?: (message: string) => void;
+  },
+  abort?: AbortSignal,
+): Promise<void> {
+  const response = await fetch('/agent/stream', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+    body: JSON.stringify(input),
+    ...(abort === undefined ? {} : { signal: abort }),
+  });
+
+  if (!response.ok || response.body === null) {
+    const text = await response.text().catch(() => '');
+    const parsed: unknown = text === '' ? null : safeJson(text);
+    const message =
+      typeof parsed === 'object' && parsed !== null && 'error' in parsed
+        ? String(parsed.error)
+        : `agent request failed (${String(response.status)})`;
+    throw new ApiError(response.status, message);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    // SSE frames are separated by a blank line.
+    let sep = buffer.indexOf('\n\n');
+    while (sep !== -1) {
+      const frame = buffer.slice(0, sep);
+      buffer = buffer.slice(sep + 2);
+      handleFrame(frame, handlers);
+      sep = buffer.indexOf('\n\n');
+    }
+  }
+}
+
+function handleFrame(
+  frame: string,
+  handlers: { onDelta: (text: string) => void; onError?: (message: string) => void },
+): void {
+  let event = 'message';
+  let data = '';
+  for (const line of frame.split('\n')) {
+    if (line.startsWith('event: ')) event = line.slice(7).trim();
+    else if (line.startsWith('data: ')) data += line.slice(6);
+  }
+  if (data === '') return;
+  const parsed: unknown = safeJson(data);
+  if (parsed === null || typeof parsed !== 'object') return;
+  if (event === 'delta' && 'text' in parsed && typeof parsed.text === 'string') {
+    handlers.onDelta(parsed.text);
+  } else if (event === 'error' && 'message' in parsed && typeof parsed.message === 'string') {
+    handlers.onError?.(parsed.message);
+  }
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}

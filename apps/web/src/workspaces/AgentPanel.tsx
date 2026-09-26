@@ -1,18 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { api } from '../api/client.js';
+
 /**
  * The right-hand agent panel — VS Code / Antigravity's "Copilot Chat" slot.
  *
- * Visual-only for now. Tandem's AI slice lands in a later phase (see the
- * project plan's MVP-sonrası list); this component gives the shell the
- * right shape today, with a clear "not connected yet" state so nobody
- * mistakes the empty conversation area for a broken chat. When real
- * inference lands, `onSend` gets a body, the disabled banner comes off,
- * and the placeholder typing indicator is replaced by streamed tokens.
+ * Talks to `POST /agent/stream` on the server, which forwards to the
+ * Anthropic API and streams tokens back as SSE frames. When the deployment
+ * has no `ANTHROPIC_API_KEY` (single-instance dev, a preview build), the
+ * `/agent/status` probe answers `{enabled: false}` and the panel keeps
+ * its yellow preview banner and mock echo — every part of the shell stays
+ * usable without a key.
  */
 
 export interface AgentPanelProps {
+  readonly workspaceId: string;
   readonly workspaceTitle: string;
+  /** The path of the file currently open in the editor, if any. Sent with
+   *  every request so the model has grounding. */
+  readonly activeFilePath: string | null;
+  /** The text of the current file (optional). Bounded server-side. */
+  readonly activeFileText: string | null;
   readonly onClose: () => void;
 }
 
@@ -32,16 +40,58 @@ const SUGGESTED_PROMPTS: readonly string[] = [
   'Summarise recent changes in this workspace',
 ];
 
-/** Millisecond delay used to fake a "thinking" state so the mock reply does
- *  not appear instantly. Small enough that the shape reads as a chat, not
- *  so long that anyone waits on a preview. */
+/** Millisecond delay used to fake a "thinking" state when the server has no
+ *  key configured, so the mock reply does not appear instantly. */
 const MOCK_TYPING_MS = 500;
 
-export function AgentPanel({ workspaceTitle, onClose }: AgentPanelProps): React.ReactElement {
+/** Bound the file-context we ship to the model. Anything past this and we
+ *  send a note-only excerpt instead of the whole file. Matches the server's
+ *  own zod cap. */
+const MAX_FILE_CONTEXT = 40_000;
+
+export function AgentPanel({
+  workspaceId,
+  workspaceTitle,
+  activeFilePath,
+  activeFileText,
+  onClose,
+}: AgentPanelProps): React.ReactElement {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [typing, setTyping] = useState(false);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [modelId, setModelId] = useState('claude-opus-4-7');
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Probe the server on mount. `enabled === null` means "still deciding" —
+  // the composer stays interactive so a slow probe doesn't block the reader.
+  useEffect(() => {
+    let cancelled = false;
+    void api.agentStatus().then(
+      (status) => {
+        if (cancelled) return;
+        setEnabled(status.enabled);
+        setModelId(status.model);
+      },
+      () => {
+        if (cancelled) return;
+        setEnabled(false);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Cancel any in-flight stream when the panel unmounts, so the server
+  // aborts its upstream call rather than talking to nobody.
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
 
   // Auto-scroll to bottom whenever the thread grows or the typing indicator
   // toggles, so the last message stays in view without the reader chasing it.
@@ -58,20 +108,87 @@ export function AgentPanel({ workspaceTitle, onClose }: AgentPanelProps): React.
     setMessages((current) => [...current, userMsg]);
     setDraft('');
     setTyping(true);
-    // Wire this to the AI slice's client when it lands; the queue is
-    // intentionally on this component so replacing it does not touch the
-    // surrounding layout.
-    window.setTimeout(() => {
-      setMessages((current) => [
-        ...current,
+
+    if (enabled === false) {
+      // Preview mode: no key on the deployment. Keep the mock echo so the
+      // panel shape stays usable in local dev.
+      window.setTimeout(() => {
+        setMessages((current) => [
+          ...current,
+          {
+            id: crypto.randomUUID(),
+            role: 'assistant',
+            text: "Agent isn't wired up on this deployment — set ANTHROPIC_API_KEY to enable real chat.",
+          },
+        ]);
+        setTyping(false);
+      }, MOCK_TYPING_MS);
+      return;
+    }
+
+    // Real streaming path. Assemble the message history from the state we
+    // just updated (React batches, so read from an inline copy) and open
+    // a fresh assistant bubble that grows token by token.
+    const history = [...messages, userMsg].map((message) => ({
+      role: message.role,
+      content: message.text,
+    }));
+    const assistantId = crypto.randomUUID();
+    setMessages((current) => [...current, { id: assistantId, role: 'assistant', text: '' }]);
+    setTyping(false);
+
+    const abort = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = abort;
+
+    const fileContext =
+      activeFileText === null || activeFileText.length === 0
+        ? null
+        : activeFileText.length > MAX_FILE_CONTEXT
+          ? `${activeFileText.slice(0, MAX_FILE_CONTEXT)}\n\n…truncated at ${String(MAX_FILE_CONTEXT)} characters.`
+          : activeFileText;
+
+    void api
+      .streamAgent(
         {
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          text: "Agent isn't wired up yet — this is a preview of the shell. A real Claude backend lands in a future slice.",
+          workspaceId,
+          filePath: activeFilePath,
+          fileContext,
+          messages: history,
         },
-      ]);
-      setTyping(false);
-    }, MOCK_TYPING_MS);
+        {
+          onDelta: (delta) => {
+            setMessages((current) =>
+              current.map((message) =>
+                message.id === assistantId ? { ...message, text: message.text + delta } : message,
+              ),
+            );
+          },
+          onError: (message) => {
+            setMessages((current) =>
+              current.map((existing) =>
+                existing.id === assistantId
+                  ? { ...existing, text: existing.text + `\n\n_${message}_` }
+                  : existing,
+              ),
+            );
+          },
+        },
+        abort.signal,
+      )
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        setMessages((current) =>
+          current.map((existing) =>
+            existing.id === assistantId
+              ? { ...existing, text: existing.text + '\n\n_Request failed._' }
+              : existing,
+          ),
+        );
+      })
+      .finally(() => {
+        if (abortRef.current === abort) abortRef.current = null;
+      });
   }
 
   return (
@@ -80,9 +197,11 @@ export function AgentPanel({ workspaceTitle, onClose }: AgentPanelProps): React.
         <div className="ws-agent-title">
           <AgentBadge />
           <span>Agent</span>
-          <span className="ws-agent-status" aria-hidden>
-            preview
-          </span>
+          {enabled === false && (
+            <span className="ws-agent-status" aria-hidden>
+              preview
+            </span>
+          )}
         </div>
         <div className="ws-agent-head-actions">
           <button
@@ -128,10 +247,12 @@ export function AgentPanel({ workspaceTitle, onClose }: AgentPanelProps): React.
         </div>
       </header>
 
-      <div className="ws-agent-banner" role="status">
-        <WarnIcon />
-        <span>Agent backend not connected — preview mode.</span>
-      </div>
+      {enabled === false && (
+        <div className="ws-agent-banner" role="status">
+          <WarnIcon />
+          <span>Agent backend not connected — preview mode.</span>
+        </div>
+      )}
 
       <div className="ws-agent-body" ref={scrollRef}>
         {messages.length === 0 && !typing ? (
@@ -258,7 +379,7 @@ export function AgentPanel({ workspaceTitle, onClose }: AgentPanelProps): React.
               disabled
               title="Model picker (coming soon)"
             >
-              claude-opus-4-7 · high
+              {modelId} · high
               <ChevronDown />
             </button>
           </div>

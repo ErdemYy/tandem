@@ -544,16 +544,16 @@ const ICON_SPEC_BY_LANGUAGE: Record<string, IconSpec> = {
  * the editor falls back to plain text when opening them.
  */
 const ICON_SPEC_BY_EXT: Record<string, IconSpec> = {
-  ts: ICON_SPEC_BY_LANGUAGE['typescript']!,
+  ts: ICON_SPEC_BY_LANGUAGE.typescript!,
   tsx: { letter: 'TSX', bg: '#3178c6', fg: '#ffffff' },
-  js: ICON_SPEC_BY_LANGUAGE['javascript']!,
+  js: ICON_SPEC_BY_LANGUAGE.javascript!,
   jsx: { letter: 'JSX', bg: '#f7df1e', fg: '#1f1f1f' },
-  json: ICON_SPEC_BY_LANGUAGE['json']!,
-  css: ICON_SPEC_BY_LANGUAGE['css']!,
+  json: ICON_SPEC_BY_LANGUAGE.json!,
+  css: ICON_SPEC_BY_LANGUAGE.css!,
   scss: { letter: 'S#', bg: '#cc6699', fg: '#ffffff' },
-  html: ICON_SPEC_BY_LANGUAGE['html']!,
-  md: ICON_SPEC_BY_LANGUAGE['markdown']!,
-  markdown: ICON_SPEC_BY_LANGUAGE['markdown']!,
+  html: ICON_SPEC_BY_LANGUAGE.html!,
+  md: ICON_SPEC_BY_LANGUAGE.markdown!,
+  markdown: ICON_SPEC_BY_LANGUAGE.markdown!,
   mdx: { letter: 'MX', bg: '#1a76ae', fg: '#ffffff' },
   py: { letter: 'PY', bg: '#3776ab', fg: '#ffe873' },
   rs: { letter: 'RS', bg: '#000000', fg: '#f79237' },

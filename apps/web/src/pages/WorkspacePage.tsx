@@ -1153,7 +1153,14 @@ export function WorkspacePage({
 
         {agentOpen && (
           <AgentPanel
+            workspaceId={workspaceId}
             workspaceTitle={title}
+            activeFilePath={activeFile?.path ?? null}
+            activeFileText={
+              activeFileId === null
+                ? null
+                : (workspaceRef.current?.docFor(activeFileId)?.toString() ?? null)
+            }
             onClose={() => {
               setAgentOpen(false);
             }}

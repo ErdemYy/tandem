@@ -70,6 +70,7 @@ const app = buildApp({
   workspaceBus,
   workspaceTickets,
   loginThrottle,
+  agent: { apiKey: config.anthropicApiKey, model: config.anthropicModel },
   logger,
 });
 
