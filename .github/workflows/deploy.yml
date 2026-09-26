@@ -26,7 +26,7 @@ jobs:
           ref: ${{ inputs.ref }}
 
       - name: Check the commit passed CI
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             // Deploying something that never went green is the failure mode a manual
