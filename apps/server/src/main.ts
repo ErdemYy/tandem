@@ -3,6 +3,7 @@ import { Redis } from 'ioredis';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb, runMigrations } from './db/index.js';
+import { MemoryLoginThrottle, RedisLoginThrottle, type LoginThrottle } from './http/throttle.js';
 import { createLogger } from './observability/logger.js';
 import { nullWorkspaceBus, redisWorkspaceBus, type WorkspaceBus } from './workspaces/bus.js';
 import {
@@ -26,6 +27,7 @@ if (process.env.MIGRATE_ON_START !== 'false') {
 
 let workspaceBus: WorkspaceBus = nullWorkspaceBus();
 let workspaceTickets: WorkspaceTicketStore = new MemoryWorkspaceTicketStore();
+let loginThrottle: LoginThrottle = new MemoryLoginThrottle();
 
 if (config.redisUrl !== null) {
   workspaceBus = redisWorkspaceBus({
@@ -47,6 +49,14 @@ if (config.redisUrl !== null) {
       logger.error({ err: error }, 'could not redeem a workspace ticket');
     },
   });
+  // Same reason as tickets: without a shared counter a brute-forcer with a
+  // botnet gets 8 * N tries in the window. One Redis-backed counter closes
+  // that. Own client — a blocked login should never queue behind pub/sub.
+  const throttleRedis = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
+  throttleRedis.on('error', (error: unknown) => {
+    logger.error({ err: error }, 'login throttle store error');
+  });
+  loginThrottle = new RedisLoginThrottle(throttleRedis);
   logger.info('clustering enabled');
 } else {
   logger.info('running as a single instance: no cluster bus');
@@ -59,6 +69,7 @@ const app = buildApp({
   secureCookies: config.secureCookies,
   workspaceBus,
   workspaceTickets,
+  loginThrottle,
   logger,
 });
 

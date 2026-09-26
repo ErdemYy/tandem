@@ -17,6 +17,7 @@ import { registerWorkspaceHttpRoutes } from './workspaces/http.js';
 import { WorkspaceRepository } from './workspaces/repository.js';
 import { MemoryWorkspaceTicketStore, type WorkspaceTicketStore } from './workspaces/tickets.js';
 import type { WorkspaceBus } from './workspaces/bus.js';
+import type { LoginThrottle } from './http/throttle.js';
 
 export interface AppOptions {
   readonly instanceId: string;
@@ -33,6 +34,13 @@ export interface AppOptions {
   readonly workspaceBus?: WorkspaceBus;
   /** Defaults to in-process tickets, which is correct for a single instance. */
   readonly workspaceTickets?: WorkspaceTicketStore;
+  /**
+   * Login attempt throttle. Defaults to an in-memory counter, which is
+   * correct for tests and single-instance dev. Production wires a
+   * `RedisLoginThrottle` in `main.ts` so the limit is shared across every
+   * instance.
+   */
+  readonly loginThrottle?: LoginThrottle;
   readonly logger?: Logger;
 }
 
@@ -106,7 +114,11 @@ export function buildApp(options: AppOptions): App {
     return reply.send(await metricsText());
   });
 
-  registerAuthRoutes(fastify, { db: options.db, secureCookies: options.secureCookies });
+  registerAuthRoutes(fastify, {
+    db: options.db,
+    secureCookies: options.secureCookies,
+    ...(options.loginThrottle !== undefined ? { throttle: options.loginThrottle } : {}),
+  });
 
   let workspaceGateway: WorkspaceGateway | null = null;
 

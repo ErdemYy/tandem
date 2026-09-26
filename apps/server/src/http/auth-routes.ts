@@ -11,7 +11,7 @@ import {
 } from '../auth/sessions.js';
 import type { Database } from '../db/client.js';
 import { users, type User } from '../db/schema.js';
-import { LoginThrottle } from './throttle.js';
+import { MemoryLoginThrottle, type LoginThrottle } from './throttle.js';
 
 /**
  * Registration, login, logout and "who am I".
@@ -34,6 +34,12 @@ const registration = credentials.extend({
 export interface AuthRoutesOptions {
   readonly db: Database;
   readonly secureCookies: boolean;
+  /**
+   * The throttle to use. Defaults to a fresh in-memory instance — that is
+   * fine for tests and single-instance dev. Production wires a
+   * `RedisLoginThrottle` from `main.ts`.
+   */
+  readonly throttle?: LoginThrottle;
 }
 
 /** The authenticated user, once `requireUser` has run. */
@@ -54,7 +60,7 @@ export function requireUser(request: FastifyRequest, reply: FastifyReply): User 
 export function registerAuthRoutes(app: FastifyInstance, options: AuthRoutesOptions): void {
   const { db } = options;
   const cookieOptions = sessionCookieOptions({ secure: options.secureCookies });
-  const throttle = new LoginThrottle();
+  const throttle: LoginThrottle = options.throttle ?? new MemoryLoginThrottle();
 
   app.post('/auth/register', async (request, reply) => {
     const parsed = registration.safeParse(request.body);
@@ -93,7 +99,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: AuthRoutesOpti
     const { email, password } = parsed.data;
 
     const key = `${request.ip}|${email}`;
-    if (!throttle.allow(key)) {
+    if (!(await throttle.allow(key))) {
       return reply.code(429).send({ error: 'too many attempts, try again shortly' });
     }
 
@@ -109,7 +115,7 @@ export function registerAuthRoutes(app: FastifyInstance, options: AuthRoutesOpti
       return reply.code(401).send({ error: 'invalid email or password' });
     }
 
-    throttle.succeeded(key);
+    await throttle.succeeded(key);
     const session = await createSession(db, found.id);
     return reply
       .setCookie(SESSION_COOKIE, session, cookieOptions)

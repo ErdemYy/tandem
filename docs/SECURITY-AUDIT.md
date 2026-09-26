@@ -60,7 +60,7 @@ zod schemas or wire limits should update this table in the same commit.
 | Max characters per insert | Same file: `maxInsertLength = 16 KiB`, schema `max(16384)`. | ✅ |
 | Max pending ops | Same file: `maxPendingOps = 10 000`; client `Workspace.#pendingBudget` fails on overrun. | ✅ |
 | Per-connection token-bucket rate limit | [`apps/server/src/workspaces/connection.ts:198`](apps/server/src/workspaces/connection.ts) trips `ERROR_CODES.rateLimited` on burst; a bucket refills at message rate. | ✅ |
-| Per-IP login attempt cap | [`apps/server/src/http/throttle.ts`](apps/server/src/http/throttle.ts) `LoginThrottle`: 8 attempts / 15 minutes, keyed on `(ip, email)` so neither dimension becomes a lockout. In-memory today; moving to Redis is a follow-up (comment in `throttle.ts`). | ✅ (single-instance) |
+| Per-IP login attempt cap | [`apps/server/src/http/throttle.ts`](apps/server/src/http/throttle.ts). Two implementations behind one interface: `MemoryLoginThrottle` for dev/tests, `RedisLoginThrottle` for the deploy. Both cap at 8 attempts / 15 minutes, keyed on `(ip, email)` so neither dimension becomes a lockout. `main.ts` wires the Redis one whenever `REDIS_URL` is set, so the counter is shared across every instance behind the load balancer. Redis errors fail open. | ✅ |
 | Max files per workspace | [`apps/server/src/workspaces/connection.ts:434`](apps/server/src/workspaces/connection.ts) rejects tree ops that would exceed `LIMITS.maxFilesPerWorkspace`. | ✅ |
 
 ## Input validation and headers
@@ -86,11 +86,11 @@ zod schemas or wire limits should update this table in the same commit.
 1. **Enable Dependabot.** Add `.github/dependabot.yml` for npm + Docker.
    No code change; a one-file config. Every merged security update pays
    for itself. **Landed in the same commit as this audit.**
-2. **Redis-backed `LoginThrottle` (Phase 5 note).** The counter is
-   per-instance today. A brute-force attacker with a botnet gets 8 × N
-   instances of tries in the same window. Moving the counter to Redis
-   makes the limit global. Comment in [`throttle.ts`](apps/server/src/http/throttle.ts) flags this. Not a
-   blocker for the demo; small enough to be a slice on its own when the
-   deploy runs behind a load balancer.
+2. **~~Redis-backed `LoginThrottle`~~ — landed.** A `RedisLoginThrottle`
+   implementation lives beside `MemoryLoginThrottle` and is wired in
+   `main.ts` whenever `REDIS_URL` is set. Tests cover the fan-out
+   (`RedisLoginThrottle > lets N attempts through … sharing state`),
+   the success reset, and the fail-open behaviour on a Redis outage.
 
-Nothing in this list is a blocker for a demo.
+Nothing in this list is a blocker for a demo. Both follow-ups have shipped
+in the same commit as the audit.
