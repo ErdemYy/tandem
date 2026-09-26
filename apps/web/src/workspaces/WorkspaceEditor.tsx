@@ -72,6 +72,12 @@ export interface WorkspaceEditorProps {
   readonly canEdit: boolean;
   readonly me: Me;
   readonly peers: ReadonlyMap<string, AwarenessStateV2>;
+  /**
+   * Called after every selection or document change with the primary caret's
+   * 1-indexed line and column. Undefined when the editor has just torn down.
+   * Used by the status bar for the classic "Ln 3, Col 12" indicator.
+   */
+  readonly onCaretMove?: (position: { line: number; column: number } | null) => void;
 }
 
 export interface WorkspaceEditorHandle {
@@ -98,12 +104,19 @@ const languageCompartment = new Compartment();
 
 export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditorProps>(
   function WorkspaceEditor(
-    { workspace, fileId, snapshotKey, language, canEdit, me, peers },
+    { workspace, fileId, snapshotKey, language, canEdit, me, peers, onCaretMove },
     ref,
   ): React.ReactElement {
     const host = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const docRef = useRef<SequenceDoc | null>(null);
+    // The updateListener captures the callback once on view construction, so
+    // keep a ref the listener reads through — that way a caller passing a
+    // fresh closure per render doesn't tear the editor down.
+    const onCaretMoveRef = useRef<WorkspaceEditorProps['onCaretMove']>(onCaretMove);
+    useEffect(() => {
+      onCaretMoveRef.current = onCaretMove;
+    }, [onCaretMove]);
 
     useImperativeHandle(
       ref,
@@ -182,6 +195,16 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
 
             placeholder('Empty file — start typing.'),
             EditorView.contentAttributes.of({ 'aria-label': 'File contents' }),
+            // Emit primary-caret position after any selection or doc change.
+            // 1-indexed to match every editor status bar the reader has seen.
+            EditorView.updateListener.of((update) => {
+              if (!update.selectionSet && !update.docChanged) return;
+              const cb = onCaretMoveRef.current;
+              if (cb === undefined) return;
+              const head = update.state.selection.main.head;
+              const line = update.state.doc.lineAt(head);
+              cb({ line: line.number, column: head - line.from + 1 });
+            }),
             history(),
             keymap.of([
               ...closeBracketsKeymap,
@@ -216,6 +239,15 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
       docRef.current = doc;
       setEditable(view, canEdit);
 
+      // Prime the status bar with the initial caret position — the listener
+      // fires only on actual updates, so mount is a special case.
+      const initialHead = view.state.selection.main.head;
+      const initialLine = view.state.doc.lineAt(initialHead);
+      onCaretMoveRef.current?.({
+        line: initialLine.number,
+        column: initialHead - initialLine.from + 1,
+      });
+
       return () => {
         view.destroy();
         viewRef.current = null;
@@ -223,6 +255,7 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
         // Peers see us step away from this file. `null` clears the cursor without
         // leaving the workspace.
         workspace.sendAwareness(null);
+        onCaretMoveRef.current?.(null);
       };
       // snapshotKey remounts on a fresh snapshot; fileId on file switch.
     }, [workspace, fileId, snapshotKey, me.displayName, me.id, language, canEdit]);

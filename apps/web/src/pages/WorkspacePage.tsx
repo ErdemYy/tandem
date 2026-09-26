@@ -118,6 +118,7 @@ export function WorkspacePage({
   const [agentOpen, setAgentOpen] = useState(true);
   const [activityView, setActivityView] = useState<ActivityView>('explorer');
   const [pendingComment, setPendingComment] = useState<PendingSelection | null>(null);
+  const [caret, setCaret] = useState<{ line: number; column: number } | null>(null);
   /**
    * Where each comment currently sits, or null when its anchor no longer resolves.
    * Keyed by comment id. Recomputed from the active file's replica whenever an
@@ -1126,6 +1127,7 @@ export function WorkspacePage({
               canEdit={canEdit}
               me={me}
               peers={peers}
+              onCaretMove={setCaret}
             />
           ) : activeFileId === null ? (
             <WelcomeView
@@ -1165,6 +1167,8 @@ export function WorkspacePage({
         peerCount={peerCount}
         pending={pending}
         activePath={activeFile?.path ?? null}
+        activeLanguage={activeFile?.language ?? null}
+        caret={activeFileId === null ? null : caret}
       />
 
       <CommandPalette

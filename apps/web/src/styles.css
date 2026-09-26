@@ -3783,10 +3783,33 @@ kbd {
 .ws-status-role,
 .ws-status-save,
 .ws-status-peers,
-.ws-status-path {
+.ws-status-path,
+.ws-status-caret,
+.ws-status-language {
   color: inherit;
   opacity: 0.9;
   padding: 1px 6px;
+}
+
+/* Ln/Col and language chips read as clickable status items — hover picks up
+ * a subtle background so it's clear they're interactive-shaped. Nothing is
+ * wired up to a click handler yet (goto-line, language switcher); the affordance
+ * is the plan. */
+.ws-status-caret,
+.ws-status-language {
+  border-radius: 4px;
+  cursor: default;
+  transition: background var(--motion-fast, 120ms) var(--ease-out-soft, ease);
+}
+
+.ws-status-caret:hover,
+.ws-status-language:hover {
+  background: color-mix(in srgb, #fff 12%, transparent);
+  opacity: 1;
+}
+
+.ws-status-caret {
+  font-variant-numeric: tabular-nums;
 }
 
 .ws-status-path {
