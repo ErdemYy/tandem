@@ -4514,32 +4514,92 @@ kbd {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+/* Timeline-style version list. Each row carries a small dot on the left,
+ * connected top-to-bottom by a hairline drawn as a ::before on the row.
+ * Bucket headers ("Today", "Yesterday"…) split the rail into groups. */
 .ws-version-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 6px 0 12px;
   overflow-y: auto;
   flex: 1;
 }
 
+.ws-version-bucket {
+  padding: 12px var(--space-6) 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .ws-version {
-  padding: var(--space-4) var(--space-6);
-  border-bottom: 1px solid var(--border);
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px var(--space-6) 10px 18px;
   cursor: pointer;
   transition: background var(--motion-fast) ease;
+  border-radius: 4px;
 }
 
 .ws-version:hover {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
 
 .ws-version-selected {
   background: var(--accent-soft);
-  border-left: 3px solid var(--accent);
-  padding-left: calc(var(--space-6) - 3px);
+}
+
+/* The rail line: a 1px vertical stripe running through every row's dot.
+ * Sits behind the dot so the dot punches through cleanly. */
+.ws-version::before {
+  content: '';
+  position: absolute;
+  left: 24px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.ws-version-last::before {
+  bottom: 50%;
+}
+
+.ws-version-dot {
+  position: relative;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 2px solid var(--border-strong);
+  flex: none;
+  transition:
+    border-color var(--motion-fast) ease,
+    background var(--motion-fast) ease;
+}
+
+.ws-version:hover .ws-version-dot {
+  border-color: var(--accent);
+}
+
+.ws-version-selected .ws-version-dot {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.ws-version-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .ws-version-label {
@@ -4559,13 +4619,20 @@ kbd {
 
 .ws-version-meta {
   display: flex;
-  gap: var(--space-3);
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   color: var(--muted);
 }
 
+.ws-version-meta-sep {
+  color: var(--subtle);
+  opacity: 0.6;
+}
+
 .ws-version-meta-size {
   color: var(--subtle);
+  font-variant-numeric: tabular-nums;
 }
 
 .ws-version-detail {

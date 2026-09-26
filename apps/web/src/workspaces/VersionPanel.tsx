@@ -56,6 +56,42 @@ export function formatDate(iso: string): string {
   return d.toLocaleString();
 }
 
+/**
+ * A short human relative time — matches the dashboard's `relativeTime`. Kept
+ * as an internal helper here so the panel can render "5 min ago" next to a
+ * timeline dot, while the raw `formatDate` remains available as a tooltip.
+ */
+function relativeTime(iso: string, now: number = Date.now()): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '';
+  const seconds = Math.max(1, Math.round((now - then) / 1000));
+  if (seconds < 60) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${String(minutes)} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${String(hours)}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${String(days)}d ago`;
+  const weeks = Math.round(days / 7);
+  if (weeks < 5) return `${String(weeks)}w ago`;
+  return new Date(then).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+type TimeBucket = 'Today' | 'Yesterday' | 'This week' | 'Earlier';
+
+/** Bucket a version by how recent it is, for the section headings in the
+ *  timeline. Rough by design — the user reads the label, not the exact edge. */
+function bucketFor(iso: string, now: number = Date.now()): TimeBucket {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return 'Earlier';
+  const nowDate = new Date(now);
+  const nowStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+  if (then >= nowStart) return 'Today';
+  if (then >= nowStart - 24 * 60 * 60 * 1000) return 'Yesterday';
+  if (then >= nowStart - 7 * 24 * 60 * 60 * 1000) return 'This week';
+  return 'Earlier';
+}
+
 export function VersionPanel({
   workspaceId,
   canEdit,
@@ -195,29 +231,53 @@ export function VersionPanel({
         </p>
       )}
 
-      <ul className="ws-version-list">
-        {(versions ?? []).map((version) => (
-          <li
-            key={version.id}
-            className={`ws-version${version.id === selectedId ? ' ws-version-selected' : ''}`}
-            data-testid={`version-${version.id}`}
-            onClick={() => {
-              setSelectedId(version.id === selectedId ? null : version.id);
-            }}
-          >
-            <span
-              className={`ws-version-label${version.label === null ? ' is-unlabeled' : ''}`}
-              data-testid={`version-label-${version.id}`}
-            >
-              {version.label ?? 'Untitled snapshot'}
-            </span>
-            <div className="ws-version-meta">
-              <span>{formatDate(version.createdAt)}</span>
-              <span className="ws-version-meta-size">{formatSize(version.size)}</span>
-            </div>
-          </li>
-        ))}
-      </ul>
+      {versions !== null && versions.length > 0 && (
+        <ol className="ws-version-list" data-testid="version-list">
+          {versions.map((version, index) => {
+            const bucket = bucketFor(version.createdAt);
+            const previousBucket =
+              index === 0 ? null : bucketFor(versions[index - 1]!.createdAt);
+            const showBucket = bucket !== previousBucket;
+            const isSelected = version.id === selectedId;
+            const isLast = index === versions.length - 1;
+            return (
+              <div key={version.id}>
+                {showBucket && (
+                  <div className="ws-version-bucket" aria-hidden>
+                    {bucket}
+                  </div>
+                )}
+                <li
+                  className={`ws-version${isSelected ? ' ws-version-selected' : ''}${isLast ? ' ws-version-last' : ''}`}
+                  data-testid={`version-${version.id}`}
+                  onClick={() => {
+                    setSelectedId(version.id === selectedId ? null : version.id);
+                  }}
+                >
+                  <span className="ws-version-dot" aria-hidden />
+                  <div className="ws-version-body">
+                    <span
+                      className={`ws-version-label${version.label === null ? ' is-unlabeled' : ''}`}
+                      data-testid={`version-label-${version.id}`}
+                    >
+                      {version.label ?? 'Untitled snapshot'}
+                    </span>
+                    <div className="ws-version-meta">
+                      <span title={formatDate(version.createdAt)}>
+                        {relativeTime(version.createdAt)}
+                      </span>
+                      <span className="ws-version-meta-sep" aria-hidden>
+                        ·
+                      </span>
+                      <span className="ws-version-meta-size">{formatSize(version.size)}</span>
+                    </div>
+                  </div>
+                </li>
+              </div>
+            );
+          })}
+        </ol>
+      )}
 
       {detail !== null && (
         <section className="ws-version-detail" data-testid="version-detail">
