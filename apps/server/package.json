@@ -19,7 +19,7 @@
     "@noble/hashes": "^2.4.0",
     "@tandem/crdt": "workspace:*",
     "@tandem/protocol": "workspace:*",
-    "drizzle-orm": "^0.45.2",
+    "drizzle-orm": "^0.45.3",
     "fastify": "^5.12.5",
     "ioredis": "^6.0.0",
     "nanoid": "^6.0.1",
@@ -32,7 +32,7 @@
   "devDependencies": {
     "@types/node": "^26.6.2",
     "@types/ws": "^8.18.1",
-    "drizzle-kit": "^0.31.10",
-    "tsx": "^4.23.13"
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.15"
   }
 }
