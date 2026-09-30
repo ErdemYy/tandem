@@ -44,8 +44,10 @@ test.describe('multi-tab collab', () => {
       await b.goto(workspaceUrl);
       await expect(b.getByTestId('workspace-title')).toBeVisible();
       // The Explorer row is keyed by fileId, which B doesn't know — key by
-      // visible path instead. filter().first() picks the row for /shared.txt.
-      const bFileButton = b.locator('.ws-explorer-row button', { hasText: '/shared.txt' });
+      // visible base name instead. The refreshed explorer shows just the file
+      // name at each tree level (leading slash lives on the welcome view's
+      // recent-files entries, not on the explorer row).
+      const bFileButton = b.locator('.ws-explorer-row button', { hasText: 'shared.txt' });
       await expect(bFileButton).toBeVisible();
 
       await bFileButton.click();
