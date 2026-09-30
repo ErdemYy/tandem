@@ -75,7 +75,12 @@ export interface App {
  */
 export function buildApp(options: AppOptions): App {
   const logger = options.logger ?? createLogger(options.instanceId);
-  const fastify = Fastify({ logger: false });
+  // `trustProxy: true` makes `request.ip` read from X-Forwarded-For rather than the
+  // socket peer. In production every request comes from Caddy on the internal network,
+  // so without this the login throttle's `${request.ip}|${email}` key collapses onto a
+  // single container IP and every login attempt for the same email shares one bucket
+  // — a real user can be locked out by someone else's failed attempts.
+  const fastify = Fastify({ logger: false, trustProxy: true });
   const workspaceRepository = new WorkspaceRepository(options.db);
   const workspaceStore = new WorkspaceFileStore(options.db);
   const workspaceTickets = options.workspaceTickets ?? new MemoryWorkspaceTicketStore();
