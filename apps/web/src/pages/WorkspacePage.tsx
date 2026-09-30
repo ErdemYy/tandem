@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FileSummary } from '@tandem/crdt';
 import type { AwarenessStateV2, Role } from '@tandem/protocol';
@@ -9,26 +9,50 @@ import { indexedDbStore } from '../offline/store.js';
 import { navigate, replaceUrl } from '../routing.js';
 import { ThemeToggle } from '../theme/theme.js';
 import { ActivityBar, type ActivityView } from '../workspaces/ActivityBar.js';
-import { AgentPanel } from '../workspaces/AgentPanel.js';
 import { Breadcrumbs } from '../workspaces/Breadcrumbs.js';
 import { CommandPalette, type Command } from '../workspaces/CommandPalette.js';
-import { CommentPanel, type PendingSelection } from '../workspaces/CommentPanel.js';
+import type { PendingSelection } from '../workspaces/CommentPanel.js';
 import { Explorer } from '../workspaces/Explorer.js';
-import { ExtensionsPanel } from '../workspaces/ExtensionsPanel.js';
 import { MenuBar, type MenuGroup } from '../workspaces/MenuBar.js';
-import { RunDebugPanel } from '../workspaces/RunDebugPanel.js';
-import { SearchPanel } from '../workspaces/SearchPanel.js';
-import { SourceControlPanel } from '../workspaces/SourceControlPanel.js';
 import { WelcomeView } from '../workspaces/WelcomeView.js';
-import { ShareDialog } from '../workspaces/ShareDialog.js';
 import { StatusBar } from '../workspaces/StatusBar.js';
 import { TabBar } from '../workspaces/TabBar.js';
-import { VersionPanel } from '../workspaces/VersionPanel.js';
 import { WorkspaceEditor, type WorkspaceEditorHandle } from '../workspaces/WorkspaceEditor.js';
 import type { ConnectionStatus } from '../workspaces/client.js';
 import { anchorForSelection, resolveAnchor } from '../workspaces/comments/anchors.js';
 import { languageFromPath } from '../workspaces/paths.js';
 import { Workspace } from '../workspaces/workspace.js';
+
+// Panels the user opens on demand: keep them off the initial workspace chunk. Each is
+// rendered inside its own Suspense boundary at the call site, with `fallback={null}`
+// because the panel is triggered by an explicit user action and a chunk fetch on a
+// live workspace is fast — a spinner in a side panel would be more noise than help.
+const AgentPanel = lazy(() =>
+  import('../workspaces/AgentPanel.js').then((m) => ({ default: m.AgentPanel })),
+);
+const CommentPanel = lazy(() =>
+  import('../workspaces/CommentPanel.js').then((m) => ({ default: m.CommentPanel })),
+);
+const ExtensionsPanel = lazy(() =>
+  import('../workspaces/ExtensionsPanel.js').then((m) => ({ default: m.ExtensionsPanel })),
+);
+const RunDebugPanel = lazy(() =>
+  import('../workspaces/RunDebugPanel.js').then((m) => ({ default: m.RunDebugPanel })),
+);
+const SearchPanel = lazy(() =>
+  import('../workspaces/SearchPanel.js').then((m) => ({ default: m.SearchPanel })),
+);
+const SourceControlPanel = lazy(() =>
+  import('../workspaces/SourceControlPanel.js').then((m) => ({
+    default: m.SourceControlPanel,
+  })),
+);
+const ShareDialog = lazy(() =>
+  import('../workspaces/ShareDialog.js').then((m) => ({ default: m.ShareDialog })),
+);
+const VersionPanel = lazy(() =>
+  import('../workspaces/VersionPanel.js').then((m) => ({ default: m.VersionPanel })),
+);
 
 /**
  * The IDE shell (ADR-0017).
@@ -1088,25 +1112,37 @@ export function WorkspacePage({
           />
         )}
         {activityView === 'search' && (
-          <SearchPanel
-            workspace={workspaceRef.current}
-            files={files}
-            onOpen={(fileId) => {
-              openFile(fileId);
-            }}
-          />
+          <Suspense fallback={null}>
+            <SearchPanel
+              workspace={workspaceRef.current}
+              files={files}
+              onOpen={(fileId) => {
+                openFile(fileId);
+              }}
+            />
+          </Suspense>
         )}
         {activityView === 'scm' && (
-          <SourceControlPanel
-            files={files}
-            pending={pending}
-            onOpenVersions={() => {
-              setSidePanel('versions');
-            }}
-          />
+          <Suspense fallback={null}>
+            <SourceControlPanel
+              files={files}
+              pending={pending}
+              onOpenVersions={() => {
+                setSidePanel('versions');
+              }}
+            />
+          </Suspense>
         )}
-        {activityView === 'run' && <RunDebugPanel />}
-        {activityView === 'extensions' && <ExtensionsPanel />}
+        {activityView === 'run' && (
+          <Suspense fallback={null}>
+            <RunDebugPanel />
+          </Suspense>
+        )}
+        {activityView === 'extensions' && (
+          <Suspense fallback={null}>
+            <ExtensionsPanel />
+          </Suspense>
+        )}
 
         <section className="ws-editor-column">
           <TabBar
@@ -1152,19 +1188,21 @@ export function WorkspacePage({
         </section>
 
         {agentOpen && (
-          <AgentPanel
-            workspaceId={workspaceId}
-            workspaceTitle={title}
-            activeFilePath={activeFile?.path ?? null}
-            activeFileText={
-              activeFileId === null
-                ? null
-                : (workspaceRef.current?.docFor(activeFileId)?.toString() ?? null)
-            }
-            onClose={() => {
-              setAgentOpen(false);
-            }}
-          />
+          <Suspense fallback={null}>
+            <AgentPanel
+              workspaceId={workspaceId}
+              workspaceTitle={title}
+              activeFilePath={activeFile?.path ?? null}
+              activeFileText={
+                activeFileId === null
+                  ? null
+                  : (workspaceRef.current?.docFor(activeFileId)?.toString() ?? null)
+              }
+              onClose={() => {
+                setAgentOpen(false);
+              }}
+            />
+          </Suspense>
         )}
       </div>
 
@@ -1187,53 +1225,59 @@ export function WorkspacePage({
       />
 
       {sharing && (
-        <ShareDialog
-          workspaceId={workspaceId}
-          onClose={() => {
-            setSharing(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          <ShareDialog
+            workspaceId={workspaceId}
+            onClose={() => {
+              setSharing(false);
+            }}
+          />
+        </Suspense>
       )}
 
       {sidePanel === 'comments' && activeFileId !== null && (
-        <CommentPanel
-          workspaceId={workspaceId}
-          fileId={activeFileId}
-          currentUserId={me.id}
-          isOwner={role === 'owner'}
-          pending={pendingComment}
-          placements={placements}
-          onClearPending={() => {
-            setPendingComment(null);
-          }}
-          onHover={(id) => {
-            editorRef.current?.highlight(id);
-          }}
-          onJump={(range) => {
-            editorRef.current?.jumpTo(range);
-          }}
-          onChanged={placeAll}
-          onClose={() => {
-            setSidePanel(null);
-            setPendingComment(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <CommentPanel
+            workspaceId={workspaceId}
+            fileId={activeFileId}
+            currentUserId={me.id}
+            isOwner={role === 'owner'}
+            pending={pendingComment}
+            placements={placements}
+            onClearPending={() => {
+              setPendingComment(null);
+            }}
+            onHover={(id) => {
+              editorRef.current?.highlight(id);
+            }}
+            onJump={(range) => {
+              editorRef.current?.jumpTo(range);
+            }}
+            onChanged={placeAll}
+            onClose={() => {
+              setSidePanel(null);
+              setPendingComment(null);
+            }}
+          />
+        </Suspense>
       )}
 
       {sidePanel === 'versions' && (
-        <VersionPanel
-          workspaceId={workspaceId}
-          canEdit={canEdit}
-          activeTarget={
-            activeFileId !== null && activeFile !== null && activeFile !== undefined
-              ? { fileId: activeFileId, path: activeFile.path }
-              : null
-          }
-          onRestore={restoreIntoActiveFile}
-          onClose={() => {
-            setSidePanel(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <VersionPanel
+            workspaceId={workspaceId}
+            canEdit={canEdit}
+            activeTarget={
+              activeFileId !== null && activeFile !== null && activeFile !== undefined
+                ? { fileId: activeFileId, path: activeFile.path }
+                : null
+            }
+            onRestore={restoreIntoActiveFile}
+            onClose={() => {
+              setSidePanel(null);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
