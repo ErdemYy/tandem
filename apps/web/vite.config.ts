@@ -23,6 +23,7 @@ export default defineConfig({
       '/ws-ticket': { target: API, changeOrigin: true },
       '/share': { target: API, changeOrigin: true },
       '/healthz': { target: API, changeOrigin: true },
+      '/agent': { target: API, changeOrigin: true },
       // Upgraded rather than proxied as plain HTTP, hence the `ws` flag.
       '/ws': { target: API.replace('http', 'ws'), ws: true },
     },
