@@ -21,12 +21,13 @@
 	# which is the whole point of the cluster bus. `lb_policy` is least_conn rather
 	# than round_robin because WebSocket connections are long-lived — round_robin
 	# counts requests, and a connection is one request that lasts for hours.
-	# Both the bare path and the subtree: `/docs/*` does not match `/docs`, and the
+	# Both the bare path and the subtree: `/workspaces/*` does not match `/workspaces`, and the
 	# list and create endpoints live at exactly that path. Without the bare form they
 	# fall through to the static handler, which cheerfully answers with index.html —
 	# and the client fails parsing HTML as JSON rather than on anything that looks
-	# like a routing problem.
-	@api path /auth /auth/* /docs /docs/* /me /ws-ticket /share /share/* /healthz /ws
+	# like a routing problem. Keep this list in sync with apps/web/vite.config.ts;
+	# a route only one side knows about is broken in the environment the other serves.
+	@api path /auth /auth/* /me /workspaces /workspaces/* /ws-ticket /share /share/* /agent /agent/* /healthz /ws
 	handle @api {
 		reverse_proxy server-1:3001 server-2:3001 server-3:3001 {
 			lb_policy least_conn
