@@ -19,6 +19,12 @@ x-server-env: &server-env
   LOG_LEVEL: ${LOG_LEVEL:-info}
   # The deploy workflow migrates once, before any instance starts.
   MIGRATE_ON_START: 'false'
+  # Workspace agent. Absent-by-default: unset ANTHROPIC_API_KEY leaves the
+  # agent endpoint answering 503 and the panel in preview mode. Any real
+  # deployment ships the key through the orchestrator's secret store
+  # (Fly secrets, Railway env, Docker secrets), never a checked-in file.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-4-7}
 
 x-server: &server
   build:
