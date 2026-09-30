@@ -4,6 +4,7 @@ import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb, runMigrations } from './db/index.js';
 import { MemoryLoginThrottle, RedisLoginThrottle, type LoginThrottle } from './http/throttle.js';
+import { trackBusConnection } from './metrics/registry.js';
 import { createLogger } from './observability/logger.js';
 import { nullWorkspaceBus, redisWorkspaceBus, type WorkspaceBus } from './workspaces/bus.js';
 import {
@@ -36,6 +37,11 @@ if (config.redisUrl !== null) {
       logger.error({ err: error }, 'workspace cluster bus error');
     },
   });
+  // Point the /metrics gauge at the live bus. Without this, tandem_bus_connected
+  // reads 0 forever whether Redis is up or not, so the one alert the observability
+  // dashboard would fire on a broken cluster fires all the time — which is worse
+  // than useless, because operators learn to ignore it.
+  trackBusConnection(workspaceBus.connected);
   // Tickets have to be shared: without sticky routing the socket can land on a
   // different instance from the one that issued the ticket, and every such
   // connection would be refused. Uses a dedicated Redis client so a blocking
