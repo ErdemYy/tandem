@@ -1,11 +1,27 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { api, type Me } from './api/client.js';
-import { DashboardPage } from './pages/DashboardPage.js';
-import { LoginPage } from './pages/LoginPage.js';
-import { WorkspacePage } from './pages/WorkspacePage.js';
 import { navigate, parseRoute, type Route } from './routing.js';
 import { ThemeProvider } from './theme/theme.js';
+
+// Route-level code splitting. The login page and the dashboard are small on their own,
+// but the workspace pulls in CodeMirror and every language pack, and a signed-out user
+// on the login screen has no reason to download that until they open a workspace. The
+// three chunks are independent, so navigating between them is a network fetch on first
+// visit and cached thereafter.
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage.js').then((m) => ({ default: m.LoginPage })),
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage.js').then((m) => ({ default: m.DashboardPage })),
+);
+const WorkspacePage = lazy(() =>
+  import('./pages/WorkspacePage.js').then((m) => ({ default: m.WorkspacePage })),
+);
+
+// Empty placeholder while a page chunk is in flight — the app shell already painted
+// the theme and the centred layout, so this is just the pause before content arrives.
+const pageFallback = <main className="centred" />;
 
 /**
  * Session and routing.
@@ -66,9 +82,21 @@ function AppInner(): React.ReactElement {
   if (me === null) {
     // Signing in keeps whatever route was asked for, so a share link survives the
     // detour through the login form.
-    return <LoginPage onSignedIn={setMe} />;
+    return (
+      <Suspense fallback={pageFallback}>
+        <LoginPage onSignedIn={setMe} />
+      </Suspense>
+    );
   }
 
+  return <Suspense fallback={pageFallback}>{renderRoute(route, me, setMe)}</Suspense>;
+}
+
+function renderRoute(
+  route: Route,
+  me: Me,
+  setMe: (m: Me | null) => void,
+): React.ReactElement {
   switch (route.name) {
     case 'workspace':
       return <WorkspacePage workspaceId={route.id} initialFileId={route.fileId} me={me} />;
