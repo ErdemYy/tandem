@@ -18,6 +18,7 @@ import {
 
 import type { FileTreeOp, Update } from '@tandem/crdt';
 
+import { opsReceived } from '../metrics/registry.js';
 import { WorkspaceRoomError, type WorkspaceRoom, type WorkspaceRoomMember } from './room.js';
 
 /**
@@ -391,6 +392,11 @@ export class WorkspaceConnection implements WorkspaceRoomMember {
       return;
     }
 
+    // Count every content op the connection tried to submit, including the ones
+    // deduplicated later against the log — this is the request-rate metric, not
+    // the durable-write metric (that one is `opsPersisted`).
+    opsReceived.inc(message.update.inserts.length + message.update.deletes.length);
+
     try {
       await room.submitFileUpdate(this, message.fileId, message.update, message.mid);
     } catch (error) {
@@ -440,6 +446,8 @@ export class WorkspaceConnection implements WorkspaceRoomMember {
         return;
       }
     }
+
+    opsReceived.inc(message.ops.length);
 
     // A tree op failure means the persistence step threw. `submitTreeOps`
     // has already called `fail()` on this member for durability; we still

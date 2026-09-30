@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 
 import type { Database } from '../db/client.js';
 import { fileOps, fileSnapshots, workspaceFiles } from '../db/schema.js';
+import { opsPersisted, pgWriteSeconds } from '../metrics/registry.js';
 
 /**
  * Persistence for one file's operation log and snapshots.
@@ -98,39 +99,49 @@ export class WorkspaceFileStore {
     const rows = toRows(update);
     if (rows.length === 0) return { lastOpCounter: 0, opsWritten: 0 };
 
-    return this.#db.transaction(async (tx) => {
-      const [counter] = await tx
-        .update(workspaceFiles)
-        .set({
-          opCounter: sql`${workspaceFiles.opCounter} + ${rows.length}`,
-          updatedAt: new Date(),
-        })
-        .where(and(eq(workspaceFiles.workspaceId, workspaceId), eq(workspaceFiles.id, fileId)))
-        .returning({ opCounter: workspaceFiles.opCounter });
+    const stop = pgWriteSeconds.startTimer();
+    let result: PersistedUpdate;
+    try {
+      result = await this.#db.transaction(async (tx) => {
+        const [counter] = await tx
+          .update(workspaceFiles)
+          .set({
+            opCounter: sql`${workspaceFiles.opCounter} + ${rows.length}`,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(workspaceFiles.workspaceId, workspaceId), eq(workspaceFiles.id, fileId)))
+          .returning({ opCounter: workspaceFiles.opCounter });
 
-      if (counter === undefined) throw new Error(`no such file: ${fileId}`);
+        if (counter === undefined) throw new Error(`no such file: ${fileId}`);
 
-      const last = counter.opCounter;
-      const first = last - rows.length + 1;
+        const last = counter.opCounter;
+        const first = last - rows.length + 1;
 
-      const written = await tx
-        .insert(fileOps)
-        .values(
-          rows.map((row, i) => ({
-            workspaceId,
-            fileId,
-            opCounter: first + i,
-            kind: row.kind,
-            clientId: row.clientId,
-            clientSeq: row.clientSeq,
-            payload: row.payload,
-          })),
-        )
-        .onConflictDoNothing()
-        .returning({ opCounter: fileOps.opCounter });
+        const written = await tx
+          .insert(fileOps)
+          .values(
+            rows.map((row, i) => ({
+              workspaceId,
+              fileId,
+              opCounter: first + i,
+              kind: row.kind,
+              clientId: row.clientId,
+              clientSeq: row.clientSeq,
+              payload: row.payload,
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({ opCounter: fileOps.opCounter });
 
-      return { lastOpCounter: last, opsWritten: written.length };
-    });
+        return { lastOpCounter: last, opsWritten: written.length };
+      });
+    } finally {
+      stop();
+    }
+    // `written.length` is what actually landed after `onConflictDoNothing` — the
+    // counter measures durable, non-duplicate work, not attempts.
+    if (result.opsWritten > 0) opsPersisted.inc(result.opsWritten);
+    return result;
   }
 
   /**

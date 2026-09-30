@@ -11,7 +11,7 @@ import { WorkspaceRoom } from './room.js';
 import { WorkspaceConnection, type WorkspaceAuthorisation } from './connection.js';
 import type { WorkspaceTicketStore } from './tickets.js';
 import type { Logger } from '../observability/logger.js';
-import { antiEntropyRepairs } from '../metrics/registry.js';
+import { antiEntropyRepairs, docsInMemory, wsConnections } from '../metrics/registry.js';
 
 /**
  * The v2 gateway (ADR-0017).
@@ -153,6 +153,17 @@ export class WorkspaceGateway {
       socket.close(CLOSE_CODES.shuttingDown, 'server shutting down');
       return;
     }
+    // Bookkeep the socket as one connection for the lifetime of this handler. The
+    // decrement runs on either close or error — WebSocket close usually fires after
+    // an error, but not always, so guard against a double count instead of relying
+    // on that.
+    wsConnections.inc();
+    let counted = true;
+    const decrement = (): void => {
+      if (!counted) return;
+      counted = false;
+      wsConnections.dec();
+    };
 
     const connection = new WorkspaceConnection(
       {
@@ -193,9 +204,11 @@ export class WorkspaceGateway {
 
     socket.on('close', () => {
       connection.handleClose();
+      decrement();
     });
     socket.on('error', () => {
       connection.handleClose();
+      decrement();
     });
   }
 
@@ -229,6 +242,7 @@ export class WorkspaceGateway {
     )
       .then((room) => {
         this.#rooms.set(workspaceId, room);
+        docsInMemory.set(this.#rooms.size);
         this.#log.info({ workspaceId }, 'workspace loaded into memory');
         return room;
       })
@@ -258,6 +272,7 @@ export class WorkspaceGateway {
       this.#rooms.delete(workspaceId);
       dropped += 1;
     }
+    if (dropped > 0) docsInMemory.set(this.#rooms.size);
     return dropped;
   }
 

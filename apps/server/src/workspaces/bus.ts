@@ -2,6 +2,8 @@ import type { Update } from '@tandem/crdt';
 import type { AwarenessStateV2, FileTreeOp } from '@tandem/protocol';
 import { Redis } from 'ioredis';
 
+import { redisPublishSeconds } from '../metrics/registry.js';
+
 /**
  * Cluster bus for workspaces (ADR-0015, ADR-0017).
  *
@@ -131,10 +133,13 @@ export function redisWorkspaceBus(options: RedisWorkspaceBusOptions): WorkspaceB
 
   return {
     publish: async (workspaceId, message) => {
+      const stop = redisPublishSeconds.startTimer();
       try {
         await publisher.publish(channelFor(workspaceId), JSON.stringify(message));
       } catch (error) {
         report(error);
+      } finally {
+        stop();
       }
     },
     subscribe: async (next) => {
