@@ -1,10 +1,5 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { css } from '@codemirror/lang-css';
-import { html } from '@codemirror/lang-html';
-import { javascript } from '@codemirror/lang-javascript';
-import { json } from '@codemirror/lang-json';
-import { markdown } from '@codemirror/lang-markdown';
 import {
   bracketMatching,
   defaultHighlightStyle,
@@ -214,7 +209,11 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
               ...foldKeymap,
               indentWithTab,
             ]),
-            languageCompartment.of(languageExtension(language)),
+            // The language pack is loaded on demand — the compartment starts on the
+            // synchronous cache lookup, and the effect below reconfigures it once the
+            // dynamic import resolves. First-render text is uncoloured for a frame or
+            // two on the initial visit and instant on later ones.
+            languageCompartment.of(cachedLanguageExtension(language)),
             EditorView.lineWrapping,
             minimap(),
             peerCursors(),
@@ -293,36 +292,72 @@ export const WorkspaceEditor = forwardRef<WorkspaceEditorHandle, WorkspaceEditor
     useEffect(() => {
       const view = viewRef.current;
       if (view === null) return;
-      view.dispatch({
-        effects: languageCompartment.reconfigure(languageExtension(language)),
-      });
+      let cancelled = false;
+      // Apply the cached pack synchronously if we have it, so switching back to a
+      // file whose language was loaded earlier is not gated on a microtask.
+      const immediate = cachedLanguageExtension(language);
+      view.dispatch({ effects: languageCompartment.reconfigure(immediate) });
+      // If the pack has not been fetched yet, kick off the import and apply the
+      // result unless the user has moved to a different language in the meantime.
+      if (language !== null && !languageCache.has(language)) {
+        void loadLanguageExtension(language).then((ext) => {
+          if (cancelled) return;
+          const v = viewRef.current;
+          if (v === null) return;
+          v.dispatch({ effects: languageCompartment.reconfigure(ext) });
+        });
+      }
+      return () => {
+        cancelled = true;
+      };
     }, [language]);
 
     return <div ref={host} className="ws-editor" data-testid="ws-editor" />;
   },
 );
 
-function languageExtension(language: string | null): Extension {
-  // The set of syntax packs we bundle. `paths.ts:languageFromPath` produces these
-  // identifiers from file extensions, and anything else falls through to plain
-  // text — a language we do not recognise is still fully editable, just uncoloured.
-  switch (language) {
-    case 'markdown':
-    case 'md':
-      return markdown();
-    case 'typescript':
-      // The `javascript` pack recognises both — passing both flags gets TSX
-      // parsing (JSX inside a `.tsx` file) without a second dependency.
-      return javascript({ typescript: true, jsx: true });
-    case 'javascript':
-      return javascript({ jsx: true });
-    case 'json':
-      return json();
-    case 'css':
-      return css();
-    case 'html':
-      return html();
-    default:
-      return [];
-  }
+// Language packs are code-split by extension: bundling every one of them into the
+// workspace chunk made it >800 kB, and most files touch only one pack per session.
+// `paths.ts:languageFromPath` produces these identifiers from file extensions, and
+// anything else falls through to plain text — a language we do not recognise is
+// still fully editable, just uncoloured.
+const languageLoaders: Record<string, () => Promise<Extension>> = {
+  markdown: () => import('@codemirror/lang-markdown').then((m) => m.markdown()),
+  md: () => import('@codemirror/lang-markdown').then((m) => m.markdown()),
+  // The `javascript` pack recognises both — passing both flags gets TSX parsing
+  // (JSX inside a `.tsx` file) without a second dependency.
+  typescript: () =>
+    import('@codemirror/lang-javascript').then((m) => m.javascript({ typescript: true, jsx: true })),
+  javascript: () =>
+    import('@codemirror/lang-javascript').then((m) => m.javascript({ jsx: true })),
+  json: () => import('@codemirror/lang-json').then((m) => m.json()),
+  css: () => import('@codemirror/lang-css').then((m) => m.css()),
+  html: () => import('@codemirror/lang-html').then((m) => m.html()),
+};
+
+// Module-scope caches. Packs are pure factory outputs with no per-editor state, so
+// sharing the resolved Extension across every editor instance is safe and lets tab
+// switches inside one session skip the network round trip after the first hit.
+const languageCache = new Map<string, Extension>();
+const languageInflight = new Map<string, Promise<Extension>>();
+
+function cachedLanguageExtension(language: string | null): Extension {
+  if (language === null) return [];
+  return languageCache.get(language) ?? [];
+}
+
+function loadLanguageExtension(language: string): Promise<Extension> {
+  const cached = languageCache.get(language);
+  if (cached !== undefined) return Promise.resolve(cached);
+  const inflight = languageInflight.get(language);
+  if (inflight !== undefined) return inflight;
+  const loader = languageLoaders[language];
+  if (loader === undefined) return Promise.resolve([]);
+  const p = loader().then((ext) => {
+    languageCache.set(language, ext);
+    languageInflight.delete(language);
+    return ext;
+  });
+  languageInflight.set(language, p);
+  return p;
 }
