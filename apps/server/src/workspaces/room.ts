@@ -218,6 +218,15 @@ export class WorkspaceRoom {
   }
 
   /**
+   * Iterator over every loaded doc in this room. Only used by the gateway's sweep
+   * tick to collect gauges that need per-doc counts; mutation through the yielded
+   * reference is up to the caller to avoid.
+   */
+  *loadedDocs(): IterableIterator<SequenceDoc> {
+    for (const slot of this.#files.values()) yield slot.doc;
+  }
+
+  /**
    * The workspace snapshot the client asks for at join time.
    *
    * Includes every file the workspace has (tombstones filtered), the flat tree

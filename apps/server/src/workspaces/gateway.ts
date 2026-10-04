@@ -11,7 +11,13 @@ import { WorkspaceRoom } from './room.js';
 import { WorkspaceConnection, type WorkspaceAuthorisation } from './connection.js';
 import type { WorkspaceTicketStore } from './tickets.js';
 import type { Logger } from '../observability/logger.js';
-import { antiEntropyRepairs, docsInMemory, wsConnections } from '../metrics/registry.js';
+import {
+  antiEntropyRepairs,
+  docsInMemory,
+  pendingOps,
+  tombstoneRatio,
+  wsConnections,
+} from '../metrics/registry.js';
 
 /**
  * The v2 gateway (ADR-0017).
@@ -125,9 +131,40 @@ export class WorkspaceGateway {
 
     this.#sweeper = setInterval(() => {
       for (const room of this.#rooms.values()) room.sweepPresence();
+      this.#collectDocGauges();
       void this.sweepIdleRooms();
     }, this.#options.sweepIntervalMs);
     this.#sweeper.unref();
+  }
+
+  /**
+   * Walks every loaded doc on this instance to refresh gauges that would otherwise
+   * never move — `pendingOps` is a point-in-time depth, and `tombstoneRatio` is a
+   * running fraction of the doc's own history. Both are read off the CRDT, not
+   * written by any single op, so they only reach Prometheus if something samples
+   * them. The sweep tick is already walking rooms for presence; one more pass over
+   * their files is cheap at this fan-out and keeps the gauge in step with reality
+   * up to one sweep interval.
+   */
+  #collectDocGauges(): void {
+    let pending = 0;
+    let tombstones = 0;
+    let visible = 0;
+    for (const room of this.#rooms.values()) {
+      for (const doc of room.loadedDocs()) {
+        pending += doc.pendingCount;
+        // Both measured in characters: `deletedCount` is tombstoned chars,
+        // `length` is visible chars. `blockCount` is a block count (memory
+        // shape) and would mix units if it stood in for either here.
+        tombstones += doc.deletedCount;
+        visible += doc.length;
+      }
+    }
+    pendingOps.set(pending);
+    // Deleted / all-ever-inserted. Zero on an instance that holds no content
+    // yet — report 0 rather than NaN so the panel stays readable.
+    const total = visible + tombstones;
+    tombstoneRatio.set(total === 0 ? 0 : tombstones / total);
   }
 
   get roomCount(): number {
