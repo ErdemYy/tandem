@@ -6,6 +6,7 @@ import {
 } from '@tandem/crdt';
 import type { AwarenessStateV2, FileSummary, FileTreeOp, FileTreeState } from '@tandem/protocol';
 
+import { ackLatencySeconds, applyUpdateSeconds } from '../metrics/registry.js';
 import { nullWorkspaceBus, type WorkspaceBroadcast, type WorkspaceBus } from './bus.js';
 import type { WorkspaceFileStore } from './file-store.js';
 import type { WorkspaceRepository } from './repository.js';
@@ -369,6 +370,7 @@ export class WorkspaceRoom {
     const before = slot.doc.versionVector();
     const deletedBefore = slot.doc.deletedCount;
 
+    const stopApply = applyUpdateSeconds.startTimer();
     try {
       slot.doc.applyUpdate(update);
     } catch (error) {
@@ -376,6 +378,8 @@ export class WorkspaceRoom {
         throw new WorkspaceRoomError('stale_replica', fileId);
       }
       throw error;
+    } finally {
+      stopApply();
     }
     this.#lastActivity = receivedAt;
 
@@ -743,7 +747,13 @@ export class WorkspaceRoom {
       slot.lastOpCounter = Math.max(slot.lastOpCounter, lastWritten);
 
       const ackedAt = Date.now();
-      for (const waiter of waiters) waiter.member.sendFileAck(fileId, waiter.mid);
+      for (const waiter of waiters) {
+        // Receive-to-durable-ack latency: the number a client's edit buffer
+        // actually waits on. Measured per waiter because batches collapse
+        // several receives into one flush.
+        ackLatencySeconds.observe((ackedAt - waiter.receivedAt) / 1000);
+        waiter.member.sendFileAck(fileId, waiter.mid);
+      }
 
       // Content fanout is scoped to this file's openers. A workspace can hold a
       // hundred files, and someone editing one has no reason to hear about the
