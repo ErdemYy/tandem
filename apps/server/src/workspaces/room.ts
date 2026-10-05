@@ -453,12 +453,19 @@ export class WorkspaceRoom {
       peer.sendTreeUpdate(member.clientId, ops);
     }
 
-    await this.#bus.publish(this.workspaceId, {
-      kind: 'tree.ops',
-      instanceId: this.#options.instanceId,
-      ops,
-      lastTreeCounter: this.#lastTreeCounter,
-    });
+    // Fire-and-forget, same reasoning as the content path: the receiver folds the
+    // ops into its file-tree CRDT (commutative) and advances its tree counter with
+    // a max, so order does not matter and a dropped publish is repaired on
+    // reconnect. Awaiting it would leave this `submitTreeOps` — and the message
+    // handler that called it — hung for the length of a Redis outage.
+    void this.#bus
+      .publish(this.workspaceId, {
+        kind: 'tree.ops',
+        instanceId: this.#options.instanceId,
+        ops,
+        lastTreeCounter: this.#lastTreeCounter,
+      })
+      .catch(() => undefined);
   }
 
   // -------------------------------------------------------------- presence
@@ -777,14 +784,27 @@ export class WorkspaceRoom {
         }
       }
 
+      // Fanout to the cluster is fire-and-forget, deliberately NOT awaited inside
+      // the flush chain. The bus is at-most-once and the receiver ignores the
+      // broadcast's lastOpCounter — it merges the ops into its CRDT replica, which
+      // is commutative, so publish order does not matter and a lost publish is
+      // closed by anti-entropy on reconnect. Awaiting it here was a durability bug:
+      // `publisher.publish` hangs while Redis is down (maxRetriesPerRequest: null
+      // queues the command), and because the next flush chains on `slot.flushing`,
+      // that hang stalled persist-and-ack for every subsequent edit to this file.
+      // An outage then left a client's edits stuck "unsaved" even though they were
+      // already durable in Postgres. Firing it off the chain keeps the ack path
+      // Redis-independent; the queued publishes drain in order when Redis returns.
       if (countOps(merged) > 0) {
-        await this.#bus.publish(this.workspaceId, {
-          kind: 'file.ops',
-          instanceId: this.#options.instanceId,
-          fileId,
-          update: merged,
-          lastOpCounter: lastWritten,
-        });
+        void this.#bus
+          .publish(this.workspaceId, {
+            kind: 'file.ops',
+            instanceId: this.#options.instanceId,
+            fileId,
+            update: merged,
+            lastOpCounter: lastWritten,
+          })
+          .catch(() => undefined);
       }
 
       await this.#maybeSnapshotFile(slot, ackedAt);

@@ -56,11 +56,51 @@ async function docText(page: Page): Promise<string> {
   });
 }
 
+/**
+ * One instant Prometheus scalar, or null if nothing has been scraped yet. Prometheus
+ * is published on 127.0.0.1:9090 by deploy/compose.yml; only reachable because the
+ * CLUSTER gate restricts this file to the local stack.
+ */
+async function promScalar(query: string): Promise<number | null> {
+  const url = `http://127.0.0.1:9090/api/v1/query?query=${encodeURIComponent(query)}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const body = (await res.json()) as { data?: { result?: { value?: [number, string] }[] } };
+    const first = body.data?.result?.[0]?.value?.[1];
+    return first === undefined ? null : Number(first);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Block until all three instances are up and bused. Each chaos test kills or stops
+ * part of the stack and restores it; without a barrier the next test can start on a
+ * still-recovering cluster — a server mid-restart, the bus not yet reconnected — and
+ * fail on a slow convergence that is the leftover, not a real regression. Playwright
+ * runs these serially (workers: 1), so one settled check between them is enough.
+ */
+async function waitForClusterHealth(timeoutMs = 60_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const bus = await promScalar('sum(tandem_bus_connected)');
+    if (bus === 3) return;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error('cluster did not return to full health (sum(bus_connected) === 3) in time');
+}
+
 test.describe('chaos: cluster failover under live traffic', () => {
   test.skip(!CLUSTER, 'needs the three-instance compose stack (set E2E_BASE_URL=http://localhost)');
 
   // The outage window plus reconnect/anti-entropy settle is slow; give it room.
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
+
+  // Never start a chaos test on a stack the previous one left recovering.
+  test.beforeEach(async () => {
+    await waitForClusterHealth();
+  });
 
   test('kill a server instance mid-edit; both replicas converge with no lost text', async ({
     browser,
@@ -138,4 +178,14 @@ test.describe('chaos: cluster failover under live traffic', () => {
       await context.close();
     }
   });
+
+  // A redis-outage scenario belongs here too — stop the bus, type on both replicas,
+  // restart it, and assert they reconverge via anti-entropy. It is intentionally not
+  // added yet: writing it surfaced a separate, intermittent correctness bug where a
+  // replica loses its *own* already-acked edit after the bus reconnects and repair
+  // runs (symptom: page A ends up with the peer's "B-deaf-" but not its own
+  // "A-deaf-", even though its status bar read "Saved" before the restart). That is a
+  // resync/repair defect, not a test artifact, and deserves its own investigation
+  // before a test is pinned to the behaviour. The manual `deploy/chaos.sh
+  // redis-outage` covers the scenario in the meantime.
 });
