@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:cluster": "node scripts/test-e2e-cluster.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --build && tsc --noEmit --project apps/web/tsconfig.json && tsc --noEmit --project tsconfig.check.json",
     "format": "prettier --write .",
