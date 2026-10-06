@@ -627,21 +627,34 @@ export class WorkspaceRoom {
       treeApplied = treeOps.length;
     }
 
-    for (const [fileId, slot] of this.#files) {
-      const { update, lastOpCounter } = await this.#deps.store.operationsSince(
-        fileId,
-        slot.lastOpCounter,
-      );
-      if (update.inserts.length === 0 && update.deletes.length === 0) continue;
-      // `applyRemoteFileOps` handles idempotence via the CRDT and fans out to
-      // openers; it leaves `slot.lastOpCounter` alone, so we advance it here so
-      // the next repair does not re-scan the same rows.
-      this.applyRemoteFileOps(fileId, update, lastOpCounter);
-      slot.lastOpCounter = Math.max(slot.lastOpCounter, lastOpCounter);
-      fileApplied += update.inserts.length + update.deletes.length;
+    for (const slot of this.#files.values()) {
+      fileApplied += await this.#catchUpFile(slot);
     }
 
     return { tree: treeApplied, file: fileApplied };
+  }
+
+  /**
+   * Pulls every op above this file's cursor out of the log, applies it, and advances
+   * the cursor to the top. `operationsSince` returns everything with a counter greater
+   * than the cursor in order, so after applying the whole run the cursor is safe to
+   * advance — unlike advancing it from a single write, which can skip a concurrent
+   * peer's lower-numbered ops. Used by `repair` on bus reconnect and by `#flushFile`
+   * when a local write turns out not to be contiguous with what we have applied.
+   *
+   * Returns the number of ops applied, for the anti-entropy counter.
+   */
+  async #catchUpFile(slot: FileSlot): Promise<number> {
+    const { update, lastOpCounter } = await this.#deps.store.operationsSince(
+      slot.fileId,
+      slot.lastOpCounter,
+    );
+    if (update.inserts.length === 0 && update.deletes.length === 0) return 0;
+    // `applyRemoteFileOps` handles idempotence via the CRDT and fans out to openers;
+    // it leaves `slot.lastOpCounter` alone, so advance it here.
+    this.applyRemoteFileOps(slot.fileId, update, lastOpCounter);
+    slot.lastOpCounter = Math.max(slot.lastOpCounter, lastOpCounter);
+    return update.inserts.length + update.deletes.length;
   }
 
   /** Dispatch entry for a subscriber inside the gateway. */
@@ -746,21 +759,33 @@ export class WorkspaceRoom {
       };
 
       let lastWritten = slot.lastOpCounter;
+      let firstWritten = 0;
       try {
         if (countOps(merged) > 0) {
           const written = await this.#deps.store.persist(this.workspaceId, fileId, merged);
           lastWritten = written.lastOpCounter;
+          firstWritten = written.firstOpCounter;
         }
       } catch (error) {
         for (const waiter of waiters) waiter.member.fail('could not persist your changes');
         throw error;
       }
 
-      // The counter is advanced from the write's own return value. Same reason
-      // `DocRoom` does not track "highest seen": a broadcast arrival is not proof
-      // of persistence. Here that is not yet load-bearing (per-file anti-entropy
-      // arrives in 3c-2) but the discipline is worth keeping.
-      slot.lastOpCounter = Math.max(slot.lastOpCounter, lastWritten);
+      // Advance the anti-entropy cursor only when this write is contiguous with
+      // what we have already applied — its first reserved counter is exactly one
+      // past the cursor. A gap means another instance committed the counters in
+      // between (its bus broadcast has not reached us, or the bus is down): those
+      // ops sit *below* lastWritten, so advancing straight to lastWritten would
+      // bury them under the cursor and `operationsSince` — which reads strictly
+      // greater than the cursor — would never return them again. That is a
+      // permanent divergence (ADR-0020). On a gap we pull the missing ops in
+      // contiguously first, which both repairs the doc and leaves the cursor at a
+      // value under which everything really has been applied.
+      if (firstWritten > 0 && firstWritten === slot.lastOpCounter + 1) {
+        slot.lastOpCounter = lastWritten;
+      } else if (firstWritten > slot.lastOpCounter + 1) {
+        await this.#catchUpFile(slot);
+      }
 
       const ackedAt = Date.now();
       for (const waiter of waiters) {

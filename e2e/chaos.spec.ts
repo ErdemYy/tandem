@@ -56,6 +56,13 @@ async function docText(page: Page): Promise<string> {
   });
 }
 
+/** How many times `ch` appears in `s`. */
+function count(s: string, ch: string): number {
+  let n = 0;
+  for (const c of s) if (c === ch) n += 1;
+  return n;
+}
+
 /**
  * One instant Prometheus scalar, or null if nothing has been scraped yet. Prometheus
  * is published on 127.0.0.1:9090 by deploy/compose.yml; only reachable because the
@@ -145,21 +152,30 @@ test.describe('chaos: cluster failover under live traffic', () => {
 
       // Keep both replicas writing while one instance is gone. Whichever client was
       // pinned to the victim reconnects through Caddy to a survivor; the other keeps
-      // going untouched. Neither edit may be lost.
-      await typeIntoEditor(a, 'A-during-');
-      await typeIntoEditor(b, 'B-during-');
+      // going untouched. Neither edit may be lost. Distinct repeated markers rather
+      // than words: both clients type at the same caret offset, so the CRDT
+      // interleaves their characters — "aaaaa"/"bbbbb" survive that as counts, a
+      // word like "A-during-" does not (it comes back shredded, e.g.
+      // "x-dury-during-ing-"), which would be a false failure since convergence,
+      // not contiguity, is the property under test. 'x'/'y' are absent from the
+      // "before-" baseline, so their counts are exactly what each client typed.
+      await typeIntoEditor(a, 'xxxxx');
+      await typeIntoEditor(b, 'yyyyy');
 
       // ─── restore the instance ───
       compose(`start ${victim}`);
       victimDown = false;
 
-      // After reconnect, the bus and anti-entropy carry both sides together. Assert
-      // on both replicas, not just one: convergence means identical final text.
-      // Use docText (peer cursors stripped) so a colleague's name pill never counts
-      // as document content.
+      // Converge, then assert on both replicas. docText strips peer cursors so a
+      // colleague's name pill never counts as document content. Counts, not
+      // substrings: all five of each marker must survive, in any interleaving.
       for (const page of [a, b]) {
-        await expect.poll(() => docText(page), { timeout: 30_000 }).toContain('A-during-');
-        await expect.poll(() => docText(page), { timeout: 30_000 }).toContain('B-during-');
+        await expect
+          .poll(() => docText(page).then((t) => count(t, 'x')), { timeout: 30_000 })
+          .toBe(5);
+        await expect
+          .poll(() => docText(page).then((t) => count(t, 'y')), { timeout: 30_000 })
+          .toBe(5);
         await expect.poll(() => docText(page), { timeout: 30_000 }).toContain('before-');
       }
 
@@ -179,13 +195,99 @@ test.describe('chaos: cluster failover under live traffic', () => {
     }
   });
 
-  // A redis-outage scenario belongs here too — stop the bus, type on both replicas,
-  // restart it, and assert they reconverge via anti-entropy. It is intentionally not
-  // added yet: writing it surfaced a separate, intermittent correctness bug where a
-  // replica loses its *own* already-acked edit after the bus reconnects and repair
-  // runs (symptom: page A ends up with the peer's "B-deaf-" but not its own
-  // "A-deaf-", even though its status bar read "Saved" before the restart). That is a
-  // resync/repair defect, not a test artifact, and deserves its own investigation
-  // before a test is pinned to the behaviour. The manual `deploy/chaos.sh
-  // redis-outage` covers the scenario in the meantime.
+  test('redis outage: instances go deaf, then anti-entropy reconverges them', async ({
+    browser,
+  }) => {
+    const context: BrowserContext = await browser.newContext();
+    const a: Page = await context.newPage();
+    const b: Page = await context.newPage();
+
+    let redisDown = false;
+
+    try {
+      const who = freshUser('chaos-redis');
+      await signUp(a, who);
+
+      await a.getByTestId('new-workspace').click();
+      await expect(a.getByTestId('workspace-title')).toBeVisible();
+      const workspaceUrl = a.url();
+
+      await a.getByTestId('explorer-new').click();
+      await a.getByTestId('explorer-new-input').fill('/bus.txt');
+      await a.getByTestId('explorer-new-input').press('Enter');
+      await expect(a.locator('[data-testid="ws-editor"] .cm-content')).toBeVisible();
+
+      await b.goto(workspaceUrl);
+      await expect(b.getByTestId('workspace-title')).toBeVisible();
+      const bFile = b.locator('.ws-explorer-row button', { hasText: 'bus.txt' });
+      await expect(bFile).toBeVisible();
+      await bFile.click();
+      await expect(b.locator('[data-testid="ws-editor"] .cm-content')).toBeVisible();
+
+      // Prove the two are wired before the bus goes away.
+      await typeIntoEditor(a, 'linked-');
+      await expect.poll(() => editorText(b), { timeout: 10_000 }).toContain('linked-');
+
+      const repairsBefore = (await promScalar('sum(tandem_antientropy_repairs_total)')) ?? 0;
+
+      // ─── take the bus away ───
+      // Every message published now is lost for good (pub/sub is at-most-once).
+      // Instances holding the same room can no longer hear each other, and each
+      // keeps writing to its own shared op-counter range in Postgres.
+      compose('stop redis');
+      redisDown = true;
+
+      // Distinct repeated markers, same reasoning as the kill test: both type at
+      // the same caret offset while deaf to each other, so the CRDT interleaves the
+      // characters and only counts survive. 'x'/'y' are absent from "linked-".
+      await typeIntoEditor(a, 'xxxxx');
+      await typeIntoEditor(b, 'yyyyy');
+
+      // Both edits must be durably acked before the bus comes back — this is the
+      // system's guarantee (acked means persisted), and since bus.publish was moved
+      // off the flush chain the ack no longer waits on Redis. "Saved" is pending 0.
+      await expect(a.getByTestId('statusbar-pending')).toHaveText('Saved', { timeout: 15_000 });
+      await expect(b.getByTestId('statusbar-pending')).toHaveText('Saved', { timeout: 15_000 });
+
+      // ─── bring the bus back ───
+      compose('start redis');
+      redisDown = false;
+
+      // On reconnect each instance catches up from its own cursor against the op
+      // log. The regression this guards: when the two edits were committed by
+      // different instances during the outage, one instance's own write carried a
+      // *higher* counter range than the peer's, so a cursor advanced straight to
+      // the local write would bury the peer's lower-numbered ops below it and never
+      // read them again — the replica would be left permanently missing an edit it
+      // had already acknowledged elsewhere (ADR-0020). Both sides must end holding
+      // all ten marker characters, identically.
+      for (const page of [a, b]) {
+        await expect
+          .poll(() => docText(page).then((t) => count(t, 'x')), { timeout: 40_000 })
+          .toBe(5);
+        await expect
+          .poll(() => docText(page).then((t) => count(t, 'y')), { timeout: 40_000 })
+          .toBe(5);
+        await expect.poll(() => docText(page), { timeout: 40_000 }).toContain('linked-');
+      }
+
+      const finalA = await docText(a);
+      const finalB = await docText(b);
+      expect(finalA).toBe(finalB);
+
+      const repairsAfter = (await promScalar('sum(tandem_antientropy_repairs_total)')) ?? 0;
+      console.log(
+        `anti-entropy repairs: ${repairsBefore} → ${repairsAfter} (Δ ${repairsAfter - repairsBefore})`,
+      );
+    } finally {
+      if (redisDown) {
+        try {
+          compose('start redis');
+        } catch {
+          // Best effort.
+        }
+      }
+      await context.close();
+    }
+  });
 });

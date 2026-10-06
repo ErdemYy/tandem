@@ -21,6 +21,15 @@ import { opsPersisted, pgWriteSeconds } from '../metrics/registry.js';
  */
 
 export interface PersistedUpdate {
+  /**
+   * The lowest `op_counter` reserved by this write, 0 when nothing was written.
+   * The caller needs it to tell whether its own write is contiguous with what it
+   * has already applied: a write whose first counter is not `frontier + 1` means
+   * another instance committed the counters in between, and this instance must
+   * catch up on them before advancing its anti-entropy cursor — otherwise those
+   * ops fall below the cursor and are never read again (ADR-0020).
+   */
+  readonly firstOpCounter: number;
   /** The highest `op_counter` written. 0 when nothing was written. */
   readonly lastOpCounter: number;
   readonly opsWritten: number;
@@ -97,7 +106,7 @@ export class WorkspaceFileStore {
    */
   async persist(workspaceId: string, fileId: string, update: Update): Promise<PersistedUpdate> {
     const rows = toRows(update);
-    if (rows.length === 0) return { lastOpCounter: 0, opsWritten: 0 };
+    if (rows.length === 0) return { firstOpCounter: 0, lastOpCounter: 0, opsWritten: 0 };
 
     const stop = pgWriteSeconds.startTimer();
     let result: PersistedUpdate;
@@ -133,7 +142,7 @@ export class WorkspaceFileStore {
           .onConflictDoNothing()
           .returning({ opCounter: fileOps.opCounter });
 
-        return { lastOpCounter: last, opsWritten: written.length };
+        return { firstOpCounter: first, lastOpCounter: last, opsWritten: written.length };
       });
     } finally {
       stop();
