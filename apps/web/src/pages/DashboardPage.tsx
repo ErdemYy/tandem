@@ -72,8 +72,7 @@ export function DashboardPage({
   // shortcut inside the workspace, so muscle memory carries over.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      const isSearch =
-        (event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey);
+      const isSearch = (event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey);
       if (!isSearch) return;
       event.preventDefault();
       searchRef.current?.focus();

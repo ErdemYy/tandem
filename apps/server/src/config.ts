@@ -31,10 +31,7 @@ const schema = z.object({
   // Optional, but the compose file passes `${ANTHROPIC_API_KEY:-}` which lands here
   // as an empty string when the host has not set it — treat that the same as unset
   // so the agent panel just stays in preview mode.
-  ANTHROPIC_API_KEY: z.preprocess(
-    (v) => (v === '' ? undefined : v),
-    z.string().min(1).optional(),
-  ),
+  ANTHROPIC_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   /** Model id used by the agent endpoint when the key is set. */
   ANTHROPIC_MODEL: z.string().min(1).default('claude-opus-4-7'),
 });

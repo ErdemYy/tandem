@@ -212,8 +212,24 @@ export function AgentPanel({
             disabled
           >
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
-              <line x1="8" y1="3" x2="8" y2="13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-              <line x1="3" y1="8" x2="13" y2="8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              <line
+                x1="8"
+                y1="3"
+                x2="8"
+                y2="13"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+              <line
+                x1="3"
+                y1="8"
+                x2="13"
+                y2="8"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
             </svg>
           </button>
           <button
@@ -225,7 +241,13 @@ export function AgentPanel({
           >
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
               <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M8 5v3l2 1.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              <path
+                d="M8 5v3l2 1.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              />
             </svg>
           </button>
           <button

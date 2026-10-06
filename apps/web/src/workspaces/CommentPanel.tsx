@@ -241,7 +241,10 @@ export function CommentPanel({
                 <CommentAvatar name={comment.authorName} id={comment.authorId} />
                 <div className="ws-comment-head-body">
                   <strong>{comment.authorName}</strong>
-                  <span className="ws-comment-time" title={new Date(comment.createdAt).toLocaleString()}>
+                  <span
+                    className="ws-comment-time"
+                    title={new Date(comment.createdAt).toLocaleString()}
+                  >
                     {relativeTime(comment.createdAt)}
                   </span>
                 </div>
@@ -276,10 +279,7 @@ export function CommentPanel({
                     data-testid={`comment-jump-${comment.id}`}
                   >
                     <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
-                      <path
-                        d="M4 4l8 4-8 4V4z"
-                        fill="currentColor"
-                      />
+                      <path d="M4 4l8 4-8 4V4z" fill="currentColor" />
                     </svg>
                     Show
                   </button>

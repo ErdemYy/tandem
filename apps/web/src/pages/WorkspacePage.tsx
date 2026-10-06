@@ -69,38 +69,96 @@ const VersionPanel = lazy(() =>
 function PaletteIconPlus(): React.ReactElement {
   return (
     <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
-      <line x1="10" y1="4" x2="10" y2="16" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <line x1="4" y1="10" x2="16" y2="10" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <line
+        x1="10"
+        y1="4"
+        x2="10"
+        y2="16"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+      <line
+        x1="4"
+        y1="10"
+        x2="16"
+        y2="10"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 function PaletteIconClose(): React.ReactElement {
   return (
     <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
-      <line x1="5" y1="5" x2="15" y2="15" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      <line x1="15" y1="5" x2="5" y2="15" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <line
+        x1="5"
+        y1="5"
+        x2="15"
+        y2="15"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+      <line
+        x1="15"
+        y1="5"
+        x2="5"
+        y2="15"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 function PaletteIconTrash(): React.ReactElement {
   return (
     <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
-      <path d="M5 6h10M8 6V4h4v2M6 6l1 10h6l1-10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M5 6h10M8 6V4h4v2M6 6l1 10h6l1-10"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
 function PaletteIconFile(): React.ReactElement {
   return (
     <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
-      <path d="M6 3h5l4 4v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-      <path d="M11 3v4h4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+      <path
+        d="M6 3h5l4 4v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M11 3v4h4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
 function PaletteIconBack(): React.ReactElement {
   return (
     <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden>
-      <path d="M12 4l-6 6 6 6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M12 4l-6 6 6 6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -739,15 +797,32 @@ export function WorkspacePage({
           },
         },
         { kind: 'separator' },
-        { kind: 'action', label: 'Cut', shortcut: 'Ctrl+X', disabled: !canEdit, run: () => {
-          document.execCommand?.('cut');
-        } },
-        { kind: 'action', label: 'Copy', shortcut: 'Ctrl+C', run: () => {
-          document.execCommand?.('copy');
-        } },
-        { kind: 'action', label: 'Paste', shortcut: 'Ctrl+V', disabled: !canEdit, run: () => {
-          document.execCommand?.('paste');
-        } },
+        {
+          kind: 'action',
+          label: 'Cut',
+          shortcut: 'Ctrl+X',
+          disabled: !canEdit,
+          run: () => {
+            document.execCommand?.('cut');
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Copy',
+          shortcut: 'Ctrl+C',
+          run: () => {
+            document.execCommand?.('copy');
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Paste',
+          shortcut: 'Ctrl+V',
+          disabled: !canEdit,
+          run: () => {
+            document.execCommand?.('paste');
+          },
+        },
         { kind: 'separator' },
         {
           kind: 'action',
@@ -771,16 +846,58 @@ export function WorkspacePage({
     {
       label: 'Selection',
       items: [
-        { kind: 'action', label: 'Select All', shortcut: 'Ctrl+A', disabled: activeFileId === null, run: () => {
-          dispatchEditorKey('a', { ctrl: true });
-        } },
-        { kind: 'action', label: 'Expand Selection', shortcut: 'Alt+Shift+Right', disabled: true, run: () => undefined },
-        { kind: 'action', label: 'Shrink Selection', shortcut: 'Alt+Shift+Left', disabled: true, run: () => undefined },
+        {
+          kind: 'action',
+          label: 'Select All',
+          shortcut: 'Ctrl+A',
+          disabled: activeFileId === null,
+          run: () => {
+            dispatchEditorKey('a', { ctrl: true });
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Expand Selection',
+          shortcut: 'Alt+Shift+Right',
+          disabled: true,
+          run: () => undefined,
+        },
+        {
+          kind: 'action',
+          label: 'Shrink Selection',
+          shortcut: 'Alt+Shift+Left',
+          disabled: true,
+          run: () => undefined,
+        },
         { kind: 'separator' },
-        { kind: 'action', label: 'Copy Line Up', shortcut: 'Alt+Shift+Up', disabled: true, run: () => undefined },
-        { kind: 'action', label: 'Copy Line Down', shortcut: 'Alt+Shift+Down', disabled: true, run: () => undefined },
-        { kind: 'action', label: 'Move Line Up', shortcut: 'Alt+Up', disabled: true, run: () => undefined },
-        { kind: 'action', label: 'Move Line Down', shortcut: 'Alt+Down', disabled: true, run: () => undefined },
+        {
+          kind: 'action',
+          label: 'Copy Line Up',
+          shortcut: 'Alt+Shift+Up',
+          disabled: true,
+          run: () => undefined,
+        },
+        {
+          kind: 'action',
+          label: 'Copy Line Down',
+          shortcut: 'Alt+Shift+Down',
+          disabled: true,
+          run: () => undefined,
+        },
+        {
+          kind: 'action',
+          label: 'Move Line Up',
+          shortcut: 'Alt+Up',
+          disabled: true,
+          run: () => undefined,
+        },
+        {
+          kind: 'action',
+          label: 'Move Line Down',
+          shortcut: 'Alt+Down',
+          disabled: true,
+          run: () => undefined,
+        },
       ],
     },
     {
@@ -799,31 +916,69 @@ export function WorkspacePage({
           kind: 'submenu',
           label: 'Appearance',
           items: [
-            { kind: 'action', label: agentOpen ? 'Hide Agent Panel' : 'Show Agent Panel', run: () => {
-              setAgentOpen((open) => !open);
-            } },
-            { kind: 'action', label: sidePanel === 'comments' ? 'Hide Comments' : 'Show Comments', disabled: activeFileId === null, run: openComments },
-            { kind: 'action', label: sidePanel === 'versions' ? 'Hide Versions' : 'Show Versions', run: () => {
-              setSidePanel((current) => (current === 'versions' ? null : 'versions'));
-            } },
+            {
+              kind: 'action',
+              label: agentOpen ? 'Hide Agent Panel' : 'Show Agent Panel',
+              run: () => {
+                setAgentOpen((open) => !open);
+              },
+            },
+            {
+              kind: 'action',
+              label: sidePanel === 'comments' ? 'Hide Comments' : 'Show Comments',
+              disabled: activeFileId === null,
+              run: openComments,
+            },
+            {
+              kind: 'action',
+              label: sidePanel === 'versions' ? 'Hide Versions' : 'Show Versions',
+              run: () => {
+                setSidePanel((current) => (current === 'versions' ? null : 'versions'));
+              },
+            },
           ],
         },
         { kind: 'separator' },
-        { kind: 'action', label: 'Explorer', shortcut: 'Ctrl+Shift+E', run: () => {
-          setActivityView('explorer');
-        } },
-        { kind: 'action', label: 'Search', shortcut: 'Ctrl+Shift+F', run: () => {
-          setActivityView('search');
-        } },
-        { kind: 'action', label: 'Source Control', shortcut: 'Ctrl+Shift+G', run: () => {
-          setActivityView('scm');
-        } },
-        { kind: 'action', label: 'Run and Debug', shortcut: 'Ctrl+Shift+D', run: () => {
-          setActivityView('run');
-        } },
-        { kind: 'action', label: 'Extensions', shortcut: 'Ctrl+Shift+X', run: () => {
-          setActivityView('extensions');
-        } },
+        {
+          kind: 'action',
+          label: 'Explorer',
+          shortcut: 'Ctrl+Shift+E',
+          run: () => {
+            setActivityView('explorer');
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Search',
+          shortcut: 'Ctrl+Shift+F',
+          run: () => {
+            setActivityView('search');
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Source Control',
+          shortcut: 'Ctrl+Shift+G',
+          run: () => {
+            setActivityView('scm');
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Run and Debug',
+          shortcut: 'Ctrl+Shift+D',
+          run: () => {
+            setActivityView('run');
+          },
+        },
+        {
+          kind: 'action',
+          label: 'Extensions',
+          shortcut: 'Ctrl+Shift+X',
+          run: () => {
+            setActivityView('extensions');
+          },
+        },
       ],
     },
     {
@@ -837,8 +992,20 @@ export function WorkspacePage({
             setPaletteOpen(true);
           },
         },
-        { kind: 'action', label: 'Go to Symbol…', shortcut: 'Ctrl+Shift+O', disabled: true, run: () => undefined },
-        { kind: 'action', label: 'Go to Line…', shortcut: 'Ctrl+G', disabled: true, run: () => undefined },
+        {
+          kind: 'action',
+          label: 'Go to Symbol…',
+          shortcut: 'Ctrl+Shift+O',
+          disabled: true,
+          run: () => undefined,
+        },
+        {
+          kind: 'action',
+          label: 'Go to Line…',
+          shortcut: 'Ctrl+G',
+          disabled: true,
+          run: () => undefined,
+        },
         { kind: 'separator' },
         {
           kind: 'submenu',
@@ -859,26 +1026,53 @@ export function WorkspacePage({
                 ),
         },
         { kind: 'separator' },
-        { kind: 'action', label: 'Back to Workspaces', run: () => {
-          navigate({ name: 'list' });
-        } },
+        {
+          kind: 'action',
+          label: 'Back to Workspaces',
+          run: () => {
+            navigate({ name: 'list' });
+          },
+        },
       ],
     },
     {
       label: 'Run',
       items: [
-        { kind: 'action', label: 'Start Debugging', shortcut: 'F5', disabled: true, run: () => undefined },
-        { kind: 'action', label: 'Run Without Debugging', shortcut: 'Ctrl+F5', disabled: true, run: () => undefined },
+        {
+          kind: 'action',
+          label: 'Start Debugging',
+          shortcut: 'F5',
+          disabled: true,
+          run: () => undefined,
+        },
+        {
+          kind: 'action',
+          label: 'Run Without Debugging',
+          shortcut: 'Ctrl+F5',
+          disabled: true,
+          run: () => undefined,
+        },
         { kind: 'separator' },
-        { kind: 'action', label: 'Open Run and Debug', shortcut: 'Ctrl+Shift+D', run: () => {
-          setActivityView('run');
-        } },
+        {
+          kind: 'action',
+          label: 'Open Run and Debug',
+          shortcut: 'Ctrl+Shift+D',
+          run: () => {
+            setActivityView('run');
+          },
+        },
       ],
     },
     {
       label: 'Terminal',
       items: [
-        { kind: 'action', label: 'New Terminal', shortcut: 'Ctrl+`', disabled: true, run: () => undefined },
+        {
+          kind: 'action',
+          label: 'New Terminal',
+          shortcut: 'Ctrl+`',
+          disabled: true,
+          run: () => undefined,
+        },
         { kind: 'action', label: 'Split Terminal', disabled: true, run: () => undefined },
         { kind: 'separator' },
         { kind: 'action', label: 'Kill Terminal', disabled: true, run: () => undefined },

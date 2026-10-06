@@ -235,8 +235,7 @@ export function VersionPanel({
         <ol className="ws-version-list" data-testid="version-list">
           {versions.map((version, index) => {
             const bucket = bucketFor(version.createdAt);
-            const previousBucket =
-              index === 0 ? null : bucketFor(versions[index - 1]!.createdAt);
+            const previousBucket = index === 0 ? null : bucketFor(versions[index - 1]!.createdAt);
             const showBucket = bucket !== previousBucket;
             const isSelected = version.id === selectedId;
             const isLast = index === versions.length - 1;

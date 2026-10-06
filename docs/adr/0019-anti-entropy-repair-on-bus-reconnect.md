@@ -69,7 +69,7 @@ many times as we like.
 - A room evicted while the bus is down loses its cursors; the next join
   reloads it and the cold path replays everything from Postgres, so the
   outcome is the same as a repair. No extra work needed there.
-- File ops persisted while the file is *not* loaded are not repaired
+- File ops persisted while the file is _not_ loaded are not repaired
   immediately. That is intentional (see above) and does not violate the DoD —
   a client opening the file gets the current state either way.
 

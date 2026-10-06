@@ -327,9 +327,10 @@ const languageLoaders: Record<string, () => Promise<Extension>> = {
   // The `javascript` pack recognises both — passing both flags gets TSX parsing
   // (JSX inside a `.tsx` file) without a second dependency.
   typescript: () =>
-    import('@codemirror/lang-javascript').then((m) => m.javascript({ typescript: true, jsx: true })),
-  javascript: () =>
-    import('@codemirror/lang-javascript').then((m) => m.javascript({ jsx: true })),
+    import('@codemirror/lang-javascript').then((m) =>
+      m.javascript({ typescript: true, jsx: true }),
+    ),
+  javascript: () => import('@codemirror/lang-javascript').then((m) => m.javascript({ jsx: true })),
   json: () => import('@codemirror/lang-json').then((m) => m.json()),
   css: () => import('@codemirror/lang-css').then((m) => m.css()),
   html: () => import('@codemirror/lang-html').then((m) => m.html()),

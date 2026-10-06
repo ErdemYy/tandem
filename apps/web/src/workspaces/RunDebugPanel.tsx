@@ -17,9 +17,8 @@ export function RunDebugPanel(): React.ReactElement {
         <div className="ws-placeholder-badge">Coming soon</div>
         <p className="ws-placeholder-lead">Run a task from this workspace.</p>
         <p className="ws-placeholder-body muted">
-          Tandem does not yet execute code. When it does, this pane will let
-          you pick a task (build, test, dev server), watch its output and
-          attach a debugger to the running process.
+          Tandem does not yet execute code. When it does, this pane will let you pick a task (build,
+          test, dev server), watch its output and attach a debugger to the running process.
         </p>
       </div>
     </aside>

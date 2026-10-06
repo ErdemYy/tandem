@@ -25,9 +25,7 @@ import { editorText, freshUser, signUp, typeIntoEditor } from './fixtures.js';
  */
 
 test.describe('share link', () => {
-  test('owner creates a link → guest joins → guest can edit the same file', async ({
-    browser,
-  }) => {
+  test('owner creates a link → guest joins → guest can edit the same file', async ({ browser }) => {
     // ─── User A: owner ─────────────────────────────────────────────
     const ownerCtx = await browser.newContext();
     const ownerPage = await ownerCtx.newPage();

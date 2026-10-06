@@ -57,9 +57,7 @@ export function SearchPanel({ workspace, files, onOpen }: SearchPanelProps): Rea
           const before = text.charAt(found - 1);
           const after = text.charAt(found + needle.length);
           const okBoundary =
-            !wholeWord ||
-            wordBoundary === null ||
-            (!/\w/.test(before) && !/\w/.test(after));
+            !wholeWord || wordBoundary === null || (!/\w/.test(before) && !/\w/.test(after));
           if (okBoundary) {
             const line = text.slice(0, found).split('\n').length;
             const column = found - text.lastIndexOf('\n', found - 1);
@@ -78,7 +76,8 @@ export function SearchPanel({ workspace, files, onOpen }: SearchPanelProps): Rea
   }, [files, workspace, query, caseSensitive, wholeWord]);
 
   const totalHits = results.reduce((sum, r) => sum + r.hits.length, 0);
-  const notLoaded = workspace === null ? files.length : files.filter((f) => workspace.docFor(f.id) === null).length;
+  const notLoaded =
+    workspace === null ? files.length : files.filter((f) => workspace.docFor(f.id) === null).length;
 
   return (
     <aside className="ws-sidepanel" aria-label="Search">
@@ -159,7 +158,9 @@ export function SearchPanel({ workspace, files, onOpen }: SearchPanelProps): Rea
                       title={`Line ${String(hit.line)}, col ${String(hit.column)}`}
                     >
                       <span className="ws-search-hit-line">{hit.line}</span>
-                      <span className="ws-search-hit-text">{renderExcerpt(hit.excerpt, query, caseSensitive)}</span>
+                      <span className="ws-search-hit-text">
+                        {renderExcerpt(hit.excerpt, query, caseSensitive)}
+                      </span>
                     </button>
                   </li>
                 ))}

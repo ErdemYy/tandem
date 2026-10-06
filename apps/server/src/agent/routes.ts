@@ -133,8 +133,7 @@ export function registerAgentRoutes(app: FastifyInstance, options: AgentRoutesOp
       // Anthropic errors carry a status; anything else is a genuine server
       // fault. Both surface as a single SSE `error` event so the client's
       // reader path stays uniform.
-      const message =
-        error instanceof Error ? error.message : 'agent request failed';
+      const message = error instanceof Error ? error.message : 'agent request failed';
       write('error', { message });
       reply.raw.end();
       request.log.error({ err: error }, 'agent stream failed');

@@ -38,10 +38,7 @@ export function WelcomeView({
                   <stop offset="100%" stopColor="currentColor" stopOpacity="0.6" />
                 </linearGradient>
               </defs>
-              <path
-                d="M6 6h20l-6 6v14h-8V12L6 6z"
-                fill="url(#ws-welcome-mark-grad)"
-              />
+              <path d="M6 6h20l-6 6v14h-8V12L6 6z" fill="url(#ws-welcome-mark-grad)" />
             </svg>
           </span>
           <div className="ws-welcome-hero-copy">
@@ -207,15 +204,10 @@ function WelcomeFileTile({
   if (spec === null) {
     return <span className="ws-welcome-file-tile ws-welcome-file-tile-generic" aria-hidden />;
   }
-  return (
-    <span className="ws-welcome-file-tile" style={{ background: spec.bg }} aria-hidden />
-  );
+  return <span className="ws-welcome-file-tile" style={{ background: spec.bg }} aria-hidden />;
 }
 
-function resolveTileColor(
-  path: string,
-  language: string | null,
-): { readonly bg: string } | null {
+function resolveTileColor(path: string, language: string | null): { readonly bg: string } | null {
   const idx = path.lastIndexOf('.');
   const ext = idx < 0 ? '' : path.slice(idx + 1).toLowerCase();
   return TILE_COLORS[language ?? ext] ?? TILE_COLORS[ext] ?? null;

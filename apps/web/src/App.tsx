@@ -92,11 +92,7 @@ function AppInner(): React.ReactElement {
   return <Suspense fallback={pageFallback}>{renderRoute(route, me, setMe)}</Suspense>;
 }
 
-function renderRoute(
-  route: Route,
-  me: Me,
-  setMe: (m: Me | null) => void,
-): React.ReactElement {
+function renderRoute(route: Route, me: Me, setMe: (m: Me | null) => void): React.ReactElement {
   switch (route.name) {
     case 'workspace':
       return <WorkspacePage workspaceId={route.id} initialFileId={route.fileId} me={me} />;

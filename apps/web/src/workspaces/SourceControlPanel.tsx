@@ -66,8 +66,8 @@ export function SourceControlPanel({
         </div>
 
         <p className="ws-sidepanel-note muted">
-          Tandem is CRDT-based; there is no Git branch or diff base here. A
-          history view lands in a future slice.
+          Tandem is CRDT-based; there is no Git branch or diff base here. A history view lands in a
+          future slice.
         </p>
       </div>
     </aside>

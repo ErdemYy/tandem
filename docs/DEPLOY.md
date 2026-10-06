@@ -7,29 +7,29 @@ whole thing with one command. This document is the step-by-step.
 
 ## What you get
 
-* **Caddy** on ports 80 / 443 — TLS from Let's Encrypt when `TANDEM_DOMAIN`
+- **Caddy** on ports 80 / 443 — TLS from Let's Encrypt when `TANDEM_DOMAIN`
   is a real hostname; plain HTTP when it's `:80` (the default, for local
   testing).
-* **Three `server` instances**, load-balanced by Caddy and connected to a
+- **Three `server` instances**, load-balanced by Caddy and connected to a
   shared **Redis** for cross-instance fan-out. Killing any one instance is a
   test of the cluster bus — the other two absorb the load.
-* **Postgres** on an unpublished port (Caddy is the only ingress). A named
+- **Postgres** on an unpublished port (Caddy is the only ingress). A named
   volume holds the data across `docker compose down`.
-* **Prometheus** scraping every instance, **Grafana** with a dashboard
+- **Prometheus** scraping every instance, **Grafana** with a dashboard
   provisioned from `deploy/grafana/dashboards/`. Both bind to `127.0.0.1`
   only — dev tools, not internet-facing.
-* A **`migrate` sidecar** that runs the database migrations once, before
+- A **`migrate` sidecar** that runs the database migrations once, before
   any server starts. Every instance boots with `MIGRATE_ON_START=false` so
   three servers do not race the same schema.
 
 ## Prerequisites
 
-| Piece            | Notes                                                                    |
-|------------------|--------------------------------------------------------------------------|
-| A VPS            | 2 vCPU / 4 GB RAM is enough for a small deployment. Hetzner CX22, Digital Ocean 4 GB, Fly.io Machine, or a Raspberry Pi 5 all work. |
-| Docker Engine 24+ | `docker compose` v2 built in. Rootless works too.                       |
-| A domain (optional) | For TLS. Point an `A` record at the VPS's public IP. Without one, Caddy serves plain HTTP on the IP and browsers pin sessions to insecure. |
-| An Anthropic API key (optional) | Only if the workspace Agent panel should chat with Claude. Without it the panel stays in preview mode; nothing else breaks. |
+| Piece                           | Notes                                                                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| A VPS                           | 2 vCPU / 4 GB RAM is enough for a small deployment. Hetzner CX22, Digital Ocean 4 GB, Fly.io Machine, or a Raspberry Pi 5 all work.        |
+| Docker Engine 24+               | `docker compose` v2 built in. Rootless works too.                                                                                          |
+| A domain (optional)             | For TLS. Point an `A` record at the VPS's public IP. Without one, Caddy serves plain HTTP on the IP and browsers pin sessions to insecure. |
+| An Anthropic API key (optional) | Only if the workspace Agent panel should chat with Claude. Without it the panel stays in preview mode; nothing else breaks.                |
 
 ## First deploy
 
@@ -113,12 +113,12 @@ docker compose up -d --no-deps server-1 server-2 server-3
 
 ## Observability
 
-* `GET /healthz` on any instance answers 200 with `{status, protocolVersion,
-  instanceId}`. Caddy uses this as the load-balancer health check.
-* `GET /metrics` is Prometheus text format on port 3001, unpublished. The
+- `GET /healthz` on any instance answers 200 with `{status, protocolVersion,
+instanceId}`. Caddy uses this as the load-balancer health check.
+- `GET /metrics` is Prometheus text format on port 3001, unpublished. The
   Prometheus service scrapes it every 15 s. Never expose this port to the
   internet — it isn't secret, but it maps the system.
-* The Grafana dashboard shows request rate, WebSocket connections, room
+- The Grafana dashboard shows request rate, WebSocket connections, room
   count per instance, anti-entropy repair counter, and login-throttle hits.
 
 ## Chaos drills
@@ -144,10 +144,10 @@ for schema is "roll forward with a corrective migration."
 
 ## What is not in the box
 
-* **Automated backups** — the Postgres volume needs a snapshot job. `docker
-  compose exec postgres pg_dump …` piped to S3-compatible storage is the
+- **Automated backups** — the Postgres volume needs a snapshot job. `docker
+compose exec postgres pg_dump …` piped to S3-compatible storage is the
   usual shape; see `docs/adr/0018-backup-strategy.md` (planned).
-* **Automatic Caddy config reload** — if you change `deploy/caddy/Caddyfile`
+- **Automatic Caddy config reload** — if you change `deploy/caddy/Caddyfile`
   live, `docker compose kill -s USR1 caddy` reloads without restarting.
-* **Rate limits at the edge** — Caddy has a plugin for it; the app-level
+- **Rate limits at the edge** — Caddy has a plugin for it; the app-level
   login throttle covers auth, but a bandwidth cap on `/ws` is a follow-up.

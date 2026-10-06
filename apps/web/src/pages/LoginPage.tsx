@@ -190,7 +190,14 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (me: Me) => void }): Rea
             <p className="error" role="alert" data-testid="error">
               <span className="auth-error-mark" aria-hidden>
                 <svg viewBox="0 0 16 16" width="12" height="12">
-                  <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+                  <circle
+                    cx="8"
+                    cy="8"
+                    r="6.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                  />
                   <path
                     d="M8 4v5M8 11.5v0.5"
                     stroke="currentColor"

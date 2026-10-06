@@ -8,57 +8,57 @@
 
 version: 2
 updates:
-  - package-ecosystem: "npm"
-    directory: "/"
+  - package-ecosystem: 'npm'
+    directory: '/'
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: 'weekly'
+      day: 'monday'
     open-pull-requests-limit: 5
     groups:
       # Every non-security bump for the same day arrives as one PR per group.
       types-and-tooling:
         patterns:
-          - "@types/*"
-          - "typescript"
-          - "typescript-eslint"
-          - "eslint*"
-          - "prettier"
-          - "vite"
-          - "vitest"
-          - "@vitejs/*"
+          - '@types/*'
+          - 'typescript'
+          - 'typescript-eslint'
+          - 'eslint*'
+          - 'prettier'
+          - 'vite'
+          - 'vitest'
+          - '@vitejs/*'
       codemirror:
         patterns:
-          - "@codemirror/*"
-          - "codemirror"
+          - '@codemirror/*'
+          - 'codemirror'
       fastify-stack:
         patterns:
-          - "fastify"
-          - "@fastify/*"
+          - 'fastify'
+          - '@fastify/*'
       other-runtime:
         patterns:
-          - "*"
+          - '*'
         exclude-patterns:
-          - "@types/*"
-          - "typescript"
-          - "typescript-eslint"
-          - "eslint*"
-          - "prettier"
-          - "vite"
-          - "vitest"
-          - "@vitejs/*"
-          - "@codemirror/*"
-          - "codemirror"
-          - "fastify"
-          - "@fastify/*"
+          - '@types/*'
+          - 'typescript'
+          - 'typescript-eslint'
+          - 'eslint*'
+          - 'prettier'
+          - 'vite'
+          - 'vitest'
+          - '@vitejs/*'
+          - '@codemirror/*'
+          - 'codemirror'
+          - 'fastify'
+          - '@fastify/*'
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: 'github-actions'
+    directory: '/'
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: 'weekly'
+      day: 'monday'
 
-  - package-ecosystem: "docker"
-    directory: "/deploy/docker"
+  - package-ecosystem: 'docker'
+    directory: '/deploy/docker'
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: 'weekly'
+      day: 'monday'

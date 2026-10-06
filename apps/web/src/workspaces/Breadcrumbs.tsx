@@ -136,19 +136,10 @@ function FileTypeDot({
       <span className="ws-breadcrumbs-file-tile ws-breadcrumbs-file-tile-generic" aria-hidden />
     );
   }
-  return (
-    <span
-      className="ws-breadcrumbs-file-tile"
-      style={{ background: spec.bg }}
-      aria-hidden
-    />
-  );
+  return <span className="ws-breadcrumbs-file-tile" style={{ background: spec.bg }} aria-hidden />;
 }
 
-function resolveTileColor(
-  path: string,
-  language: string | null,
-): { readonly bg: string } | null {
+function resolveTileColor(path: string, language: string | null): { readonly bg: string } | null {
   const ext = (() => {
     const idx = path.lastIndexOf('.');
     if (idx < 0) return '';

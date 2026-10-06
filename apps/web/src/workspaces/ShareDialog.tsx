@@ -159,16 +159,39 @@ export function ShareDialog({ workspaceId, onClose }: ShareDialogProps): React.R
           <div className="ws-dialog-title">
             <span className="ws-dialog-title-mark" aria-hidden>
               <svg viewBox="0 0 20 20" width="14" height="14">
-                <circle cx="6" cy="10" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-                <circle cx="14" cy="5.5" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-                <circle cx="14" cy="14.5" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                <circle
+                  cx="6"
+                  cy="10"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                />
+                <circle
+                  cx="14"
+                  cy="5.5"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                />
+                <circle
+                  cx="14"
+                  cy="14.5"
+                  r="2.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                />
                 <line x1="8" y1="8.8" x2="12" y2="6.5" stroke="currentColor" strokeWidth="1.6" />
                 <line x1="8" y1="11.2" x2="12" y2="13.5" stroke="currentColor" strokeWidth="1.6" />
               </svg>
             </span>
             <div>
               <h2>Share workspace</h2>
-              <p className="ws-dialog-subtitle">Invite people to collaborate, or hand out a link.</p>
+              <p className="ws-dialog-subtitle">
+                Invite people to collaborate, or hand out a link.
+              </p>
             </div>
           </div>
           <button
@@ -249,7 +272,9 @@ export function ShareDialog({ workspaceId, onClose }: ShareDialogProps): React.R
                     <span className="ws-member-email">{member.email}</span>
                   </div>
                   {member.role === 'owner' ? (
-                    <span className={`role-badge role-${member.role}`}>{ROLE_LABELS[member.role]}</span>
+                    <span className={`role-badge role-${member.role}`}>
+                      {ROLE_LABELS[member.role]}
+                    </span>
                   ) : (
                     <>
                       <select

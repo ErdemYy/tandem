@@ -336,7 +336,9 @@ function FileRow({
   onDelete,
 }: FileRowProps): React.ReactElement {
   const isRenaming = renaming?.id === file.id;
-  const displayName = showFullPath ? file.path : file.path.split('/').filter(Boolean).pop() ?? file.path;
+  const displayName = showFullPath
+    ? file.path
+    : (file.path.split('/').filter(Boolean).pop() ?? file.path);
   return (
     <div
       className={`ws-explorer-row${isActive ? ' ws-explorer-row-active' : ''}`}
@@ -490,7 +492,13 @@ function FileIcon({
             strokeWidth="1.3"
             strokeLinejoin="round"
           />
-          <path d="M9 2v3h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+          <path
+            d="M9 2v3h3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
         </svg>
       </span>
     );
