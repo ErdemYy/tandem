@@ -12,7 +12,7 @@
     "@tandem/crdt": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^26.6.2",
+    "@types/node": "^26.6.11",
     "yjs": "^13.6.32"
   }
 }
