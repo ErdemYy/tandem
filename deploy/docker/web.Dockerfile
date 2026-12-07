@@ -2,7 +2,7 @@
 
 # The client is static files. It is built here and served by Caddy, so the runtime
 # image is a directory of assets and nothing else.
-FROM node:24-alpine AS base
+FROM node:25-alpine AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
