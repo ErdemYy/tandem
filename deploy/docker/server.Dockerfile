@@ -2,7 +2,7 @@
 
 # Multi-stage: the runtime image carries no compiler, no sources and no dev
 # dependencies. What ships is the smallest thing that can run.
-FROM node:24-alpine AS base
+FROM node:26-alpine AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
